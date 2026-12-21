@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Inicio</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#101313}
+a{color:#f3f5f4}a:hover{color:#ff6a55}
+a:focus-visible{outline:2px solid #ff6a55;outline-offset:4px}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; padding: 24px; display: flex; flex-direction: column; gap: 28px; background: #101313; color: #f3f5f4; font-family: Figtree, system-ui, sans-serif; font-size: 16px">
+  <main style="flex: 1 1 auto; min-height: 360px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 24px; box-sizing: border-box; border-radius: 14px; background: #1a1f1e; text-align: center">
+    <svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><path d="M18 10L62 36L18 62Z" fill="#e4432f" stroke="#e4432f" stroke-width="8" stroke-linejoin="round"></path></svg>
+    <h1 style="margin: 0; font-size: 40px; font-weight: 600; line-height: 1.1">Suelta un video aquí</h1>
+    <a href="Main.dc.html" style="min-height: 48px; box-sizing: border-box; padding: 12px 24px; border-radius: 8px; background: #f3f5f4; color: #101313; font-weight: 600; text-decoration: none">Abrir archivo</a>
+  </main>
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <h2 style="margin: 0; font-size: 16px; font-weight: 500; color: #9aa5a2">Seguir viendo</h2>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px">
+      <sc-for list="{{recent}}" as="r" hint-placeholder-count="4">
+        <a href="Main.dc.html" style="display: flex; flex-direction: column; gap: 10px; text-decoration: none">
+          <svg viewBox="0 0 280 130" preserveAspectRatio="xMidYMid slice" aria-hidden="true" style="display: block; width: 100%; height: 130px; border-radius: 8px">
+            <rect width="280" height="130" fill="{{r.a}}"></rect><circle cx="{{r.sx}}" cy="40" r="{{r.sr}}" fill="{{r.d}}"></circle><path d="{{r.back}}" fill="{{r.b}}"></path><path d="{{r.front}}" fill="{{r.c}}"></path>
+            <rect y="126" width="280" height="4" fill="#3a4341"></rect><rect y="126" width="{{r.w}}" height="4" fill="#ff6a55"></rect>
+          </svg>
+          <span style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px"><span style="font-weight: 500">{{r.name}}</span><span style="color: #9aa5a2; font-size: 14px">{{r.left}}</span></span>
+        </a>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { recent: [
+      { name: 'El lago quieto', left: 'Quedan 60 min', w: 116, a: '#a9cdc8', b: '#5d9690', c: '#33706a', d: '#fffbea', sx: 90, sr: 14, back: 'M0 84C40 76 60 34 96 40C130 46 150 20 184 30C220 40 240 70 280 62V130H0Z', front: 'M0 96C80 90 190 102 280 92V130H0Z' },
+      { name: 'Dunas del norte', left: 'Quedan 22 min', w: 212, a: '#f0c9ae', b: '#d08a68', c: '#93503f', d: '#fff3df', sx: 206, sr: 20, back: 'M0 92C60 50 110 44 160 74C200 96 240 82 280 64V130H0Z', front: 'M0 104C70 114 130 72 190 84C230 92 250 110 280 106V130H0Z' },
+      { name: 'Última función', left: 'Quedan 1 h 31 min', w: 34, a: '#6b2430', b: '#a43a42', c: '#2b1218', d: '#f6d9c4', sx: 140, sr: 34, back: 'M0 0H64C58 50 40 90 34 130H0ZM280 0H216C222 50 240 90 246 130H280Z', front: 'M0 130V112C16 96 34 96 48 112C62 96 82 96 96 112C110 96 130 96 144 112C158 96 178 96 192 112C206 96 226 96 240 112C254 98 268 98 280 108V130Z' },
+      { name: 'Ciudad de noche', left: 'Quedan 47 min', w: 148, a: '#5c5877', b: '#3d3a56', c: '#211f33', d: '#f3e6e4', sx: 60, sr: 12, back: 'M0 70H34V46H70V78H98V30H132V64H168V40H196V74H236V52H280V130H0Z', front: 'M0 100H48V82H86V104H124V74H156V98H206V84H244V102H280V130H0Z' }
+    ] };
+  }
+}
+</script>
+</body>
+</html>

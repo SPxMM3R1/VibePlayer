@@ -1,0 +1,8 @@
+bin/
+obj/
+publicado/
+app/native/*.dll
+app/native/*.7z
+# Generadores del mockup
+player/*
+!player/project/

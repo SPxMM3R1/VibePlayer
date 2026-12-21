@@ -1,0 +1,75 @@
+<Window x:Class="VibePlayer.Overlay" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:l="clr-namespace:VibePlayer" Title="Controles de VibePlayer"
+        WindowStyle="None" AllowsTransparency="True" Background="#01000000" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize"
+        AllowDrop="True" UseLayoutRounding="True" FontFamily="{DynamicResource UiFont}" Foreground="{StaticResource Ink}">
+  <Grid x:Name="Root">
+    <Grid x:Name="Idle">
+      <l:IdleArt Opacity="0.5"/>
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,58">
+        <Path Data="M14 10L38 24L14 38Z" Fill="{StaticResource Accent}" Stroke="{StaticResource Accent}" StrokeThickness="9" StrokeLineJoin="Round" Stretch="Uniform" Height="132" HorizontalAlignment="Center"/>
+        <TextBlock Text="VibePlayer" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,16,0,0"/>
+        <TextBlock Text="Suelta un video aquí o pulsa Ctrl+O" FontSize="14" Foreground="#E8EDF1" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+      </StackPanel>
+    </Grid>
+
+    <Border x:Name="Osd" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="24" MinWidth="132" Height="64" Background="{StaticResource Panel}" IsHitTestVisible="False" Visibility="Collapsed">
+      <Grid>
+        <Grid x:Name="OsdIcon" Width="48" Height="48">
+          <Ellipse Stroke="#E5265B" StrokeThickness="2"/>
+          <Path x:Name="OsdPath" Fill="White" Stretch="Uniform" Width="18" Height="18"/>
+        </Grid>
+        <TextBlock x:Name="OsdText" FontSize="17" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20,0"/>
+      </Grid>
+    </Border>
+
+    <Border x:Name="Info" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="24" Padding="18,14" Background="{StaticResource Panel}" Visibility="Collapsed">
+      <StackPanel><TextBlock Text="Información" FontWeight="SemiBold" Margin="0,0,0,6"/><TextBlock x:Name="InfoText" LineHeight="22" FontSize="13"/></StackPanel>
+    </Border>
+
+    <Grid x:Name="Panel" VerticalAlignment="Bottom" Background="{StaticResource Panel}">
+      <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="58"/></Grid.RowDefinitions>
+      <DockPanel Background="#40000000" LastChildFill="True">
+        <TextBlock x:Name="Clock" DockPanel.Dock="Right" Text="0:00:00 / 0:00:00" Foreground="{StaticResource Soft}" FontSize="12" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" Margin="10,0,11,0"/>
+        <l:Bar x:Name="Seek" Margin="10,0,0,0" AutomationProperties.Name="Posición del video"/>
+      </DockPanel>
+      <Grid Grid.Row="1">
+        <StackPanel x:Name="LeftButtons" Orientation="Horizontal" HorizontalAlignment="Left" Margin="8,0">
+          <l:IconButton x:Name="BInfo" ToolTip="Información (I)" AutomationProperties.Name="Información" Data="M11 1A10 10 0 1 0 11 21A10 10 0 1 0 11 1ZM9.5 5H12.5V7.5H9.5ZM9.5 9.5H12.5V17H9.5Z"/>
+          <l:IconButton x:Name="BShot" ToolTip="Capturar fotograma (C)" AutomationProperties.Name="Capturar fotograma" Foreground="{StaticResource Dim}" Data="M2 5H7L8.5 3H13.5L15 5H20V18H2ZM11 7A4.5 4.5 0 1 0 11 16A4.5 4.5 0 1 0 11 7ZM11 9A2.5 2.5 0 1 1 11 14A2.5 2.5 0 1 1 11 9Z"/>
+          <l:IconButton x:Name="BSubs" ToolTip="Mostrar subtítulos (V)" AutomationProperties.Name="Subtítulos" Data="M2 4H20V15H15V19L10 15H2Z"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+          <l:IconButton x:Name="BBoost" ToolTip="Mejoras de imagen y sonido" AutomationProperties.Name="Mejoras" Outline="True" Data="M2 6H20M2 11H20M2 16H20M7 4V8M15 9V13M9 14V18"/>
+          <l:IconButton x:Name="BStop" ToolTip="Detener (S)" AutomationProperties.Name="Detener" IconSize="17" Data="M3 3H19V19H3Z"/>
+          <l:IconButton x:Name="BPrev" ToolTip="Anterior (Re Pág)" AutomationProperties.Name="Anterior" Data="M3 4H6V18H3ZM19 4V18L7 11Z"/>
+          <Button x:Name="BPlay" ToolTip="Reproducir/Pausa (Espacio)" AutomationProperties.Name="Reproducir o pausar" Width="52" Height="48" Focusable="False">
+            <Button.Template><ControlTemplate TargetType="Button"><Grid Background="Transparent">
+              <Ellipse x:Name="R" Width="47" Height="47" Stroke="#526270" StrokeThickness="2" Fill="#01000000"/><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+              <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="R" Property="Stroke" Value="#9AAAB6"/><Setter TargetName="R" Property="Fill" Value="#33FFFFFF"/></Trigger></ControlTemplate.Triggers>
+            </ControlTemplate></Button.Template>
+            <Canvas Width="28" Height="28"><Path x:Name="PlayIcon" Fill="White"/></Canvas>
+          </Button>
+          <l:IconButton x:Name="BNext" ToolTip="Siguiente (Av Pág)" AutomationProperties.Name="Siguiente" Data="M16 4H19V18H16ZM3 4V18L15 11Z"/>
+          <l:IconButton x:Name="BFrame" ToolTip="Avanzar un fotograma (.)" AutomationProperties.Name="Avanzar un fotograma" Data="M3 4H6V18H3ZM9 4V18L20 11Z"/>
+          <l:IconButton x:Name="BList" ToolTip="Lista de reproducción (L)" AutomationProperties.Name="Lista de reproducción" Outline="True" Data="M3 5H3.01M8 5H19M3 11H3.01M8 11H19M3 17H3.01M8 17H19"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="8,0">
+          <l:IconButton x:Name="BLoop" ToolTip="Repetir" AutomationProperties.Name="Repetir" Outline="True" Data="M17 7A7.5 7.5 0 1 0 18.5 12M18 3V8H13"/>
+          <l:IconButton x:Name="BVolume" ToolTip="Volumen (flechas arriba y abajo)" AutomationProperties.Name="Volumen" Outline="True" Data="M3 8H6L11 4V18L6 14H3ZM14.5 8C16 9.5 16 12.5 14.5 14M17 5.5C20 8.5 20 13.5 17 16.5"/>
+        </StackPanel>
+      </Grid>
+    </Grid>
+
+    <Border x:Name="Boosts" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,330,98" Width="300" Padding="18,14" Background="{StaticResource Panel}" Visibility="Collapsed">
+      <StackPanel x:Name="BoostList"><TextBlock Text="Mejoras de imagen y sonido" FontWeight="SemiBold" Margin="0,0,0,6"/></StackPanel>
+    </Border>
+    <Border x:Name="VolumeBox" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,98" Width="220" Height="48" Background="{StaticResource Panel}" Visibility="Collapsed">
+      <DockPanel>
+        <l:IconButton x:Name="BMute" DockPanel.Dock="Left" Width="44" ToolTip="Silenciar (M)" AutomationProperties.Name="Silenciar" Outline="True" Data="M3 8H6L11 4V18L6 14H3ZM15 8.5L19 13.5M19 8.5L15 13.5"/>
+        <TextBlock x:Name="VolumeText" DockPanel.Dock="Right" Width="38" TextAlignment="Center" VerticalAlignment="Center" FontSize="13"/>
+        <l:Bar x:Name="Volume" AutomationProperties.Name="Nivel de volumen"/>
+      </DockPanel>
+    </Border>
+    <Border x:Name="Hint" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="0,0,0,92" Background="#D91B242D" Padding="8,4" IsHitTestVisible="False" Visibility="Collapsed"><TextBlock x:Name="HintText" FontSize="12"/></Border>
+  </Grid>
+</Window>

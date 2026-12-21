@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Escritorio de Windows</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#101313}
+a{color:#f3f5f4}a:hover{color:#ff6a55}
+button,a{transition:color .15s}
+button:hover{color:#ff6a55!important}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #ff6a55;outline-offset:2px}
+input[type=range]{appearance:none;-webkit-appearance:none;margin:0;height:4px;border-radius:2px;cursor:pointer}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#fff}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:#fff}
+</style>
+</helmet>
+<div style="position: relative; width: 1600px; height: 900px; overflow: hidden; background: #3f3048; color: #f3f5f4; font-family: Figtree, 'Segoe UI', system-ui, sans-serif; font-size: 14px">
+  <svg viewBox="0 0 1600 900" aria-hidden="true" style="position: absolute; inset: 0; width: 1600px; height: 900px">
+    <path d="M1600 0V900H260C520 780 560 560 820 420C1040 300 1060 120 1120 0Z" fill="#6a4a66"></path>
+    <path d="M1600 0V900H560C800 800 860 640 1080 520C1280 410 1330 180 1340 0Z" fill="#966578"></path>
+    <path d="M1600 120V900H880C1080 840 1140 720 1300 620C1480 510 1540 300 1600 120Z" fill="#c98d86"></path>
+    <path d="M1600 480V900H1200C1330 850 1390 780 1470 700C1540 630 1580 560 1600 480Z" fill="#f0c4ab"></path>
+  </svg>
+  <div style="position: absolute; left: 16px; top: 24px; width: 96px; display: flex; flex-direction: column; align-items: center; gap: 6px; color: #fff; font-size: 13px; text-align: center; line-height: 1.25"><svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true"><path d="M5 8H43V34H5Z" fill="#dfe7ea"></path><path d="M8 11H40V31H8Z" fill="#4b7f93"></path><path d="M20 34H28V39H34V42H14V39H20Z" fill="#bccad0"></path></svg>Este equipo</div><div style="position: absolute; left: 16px; top: 120px; width: 96px; display: flex; flex-direction: column; align-items: center; gap: 6px; color: #fff; font-size: 13px; text-align: center; line-height: 1.25"><svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true"><path d="M11 12H37L34 43H14Z" fill="#dfe7ea"></path><path d="M24 12H37L34 43H24Z" fill="#bccad0"></path><path d="M8 8H40V13H8Z" fill="#f4f8f9"></path></svg>Papelera</div><div style="position: absolute; left: 16px; top: 216px; width: 96px; display: flex; flex-direction: column; align-items: center; gap: 6px; color: #fff; font-size: 13px; text-align: center; line-height: 1.25"><svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true"><path d="M4 12C4 10 5 9 7 9H18L22 13H41C43 13 44 14 44 16V20H4Z" fill="#c99a3d"></path><path d="M4 18H44V37C44 39 43 40 41 40H7C5 40 4 39 4 37Z" fill="#efc566"></path></svg>Videos</div><div style="position: absolute; left: 16px; top: 312px; width: 96px; display: flex; flex-direction: column; align-items: center; gap: 6px; color: #fff; font-size: 13px; text-align: center; line-height: 1.25"><svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true"><path d="M9 4H31L40 13V44H9Z" fill="#f3f5f4"></path><path d="M31 4L40 13H31Z" fill="#b9c4c1"></path><path d="M19 18L33 27L19 36Z" fill="#e4432f"></path></svg>El lago quieto.mkv</div><div style="position: absolute; left: 16px; top: 424px; width: 96px; display: flex; flex-direction: column; align-items: center; gap: 6px; color: #fff; font-size: 13px; text-align: center; line-height: 1.25"><svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="10" fill="#101313"></rect><path d="M18 14L35 24L18 34Z" fill="#e4432f" stroke="#e4432f" stroke-width="4" stroke-linejoin="round"></path></svg>Reproductor</div>
+  <sc-if value="{{mini}}" hint-placeholder-val="{{ false }}">
+    <div style="position: absolute; left: 230px; top: 70px; width: 900px; height: 690px; border-radius: 8px; overflow: hidden; background: #fbfaf9; color: #23201f; box-shadow: 0 18px 50px rgba(20,10,24,.45)">
+      <div style="height: 40px; display: flex; align-items: center; padding: 0 16px; background: #ece7e8">Notas del viaje.txt</div>
+      <div style="padding: 36px 48px; font-size: 18px; line-height: 1.6"><h2 style="margin: 0 0 12px; font-size: 28px; line-height: 1.2">Cruzar el lago</h2><p style="margin: 0 0 20px; max-width: 560px">Salir temprano, antes de que se levante el viento. Con agua quieta, el cruce toma cerca de dos horas.</p><p style="margin: 0; font-weight: 600">Para llevar</p><ul style="margin: 6px 0 0; padding-left: 22px"><li>Remo de repuesto</li><li>Chaleco y silbato</li><li>Termo con café</li><li>Bolsa seca para la cámara</li></ul></div>
+    </div>
+  </sc-if>
+  <sc-if value="{{open}}" hint-placeholder-val="{{ true }}">
+  <div style="position: absolute; left: {{w.l}}; top: {{w.t}}; width: {{w.w}}; height: {{w.h}}; border-radius: {{w.r}}; display: flex; flex-direction: column; overflow: hidden; background: #101313; box-shadow: 0 24px 70px rgba(20,10,24,.6)">
+    <header style="flex: none; height: 40px; display: flex; align-items: center; gap: 10px; padding-left: 14px">
+      <svg width="16" height="16" viewBox="0 0 72 72" aria-hidden="true"><path d="M18 10L62 36L18 62Z" fill="#e4432f" stroke="#e4432f" stroke-width="8" stroke-linejoin="round"></path></svg><h1 style="margin: 0; flex: 1 1 0; min-width: 0; font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{title}}</h1>
+      <sc-if value="{{big}}" hint-placeholder-val="{{ true }}"><div style="display: flex"><button type="button" onClick="{{goMini}}" aria-label="Modo mini" title="Modo mini" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 44px; height: 40px; flex: none; display: grid; place-items: center; padding: 0; "><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4H17V16H3ZM10 10H15V14H10Z"></path></svg></button><button type="button" onClick="{{hide}}" aria-label="Minimizar" title="Minimizar" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 44px; height: 40px; flex: none; display: grid; place-items: center; padding: 0; "><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10H15"></path></svg></button><button type="button" onClick="{{toggleMax}}" aria-label="Maximizar" title="Maximizar" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 44px; height: 40px; flex: none; display: grid; place-items: center; padding: 0; "><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5H15V15H5Z"></path></svg></button></div></sc-if>
+      <sc-if value="{{mini}}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{goBig}}" aria-label="Volver a la ventana" title="Volver a la ventana" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 44px; height: 40px; flex: none; display: grid; place-items: center; padding: 0; "><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H16V9M16 4L10 10M9 16H4V11"></path></svg></button></sc-if>
+      <button type="button" onClick="{{hide}}" aria-label="Cerrar" title="Cerrar" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 44px; height: 40px; flex: none; display: grid; place-items: center; padding: 0; "><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5L15 15M15 5L5 15"></path></svg></button>
+    </header>
+    <div style="flex: 1 1 0; min-height: 0; display: flex">
+      <main onContextMenu="{{openMenu}}" style="position: relative; flex: 1 1 0; min-width: 0; overflow: hidden; background: {{cur.sky}}">
+        <svg viewBox="0 0 1280 580" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Fotograma: una canoa roja cruza un lago entre montañas" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block">
+      <defs>
+        <linearGradient id="cielo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{{cur.sky}}"></stop><stop offset="1" stop-color="{{cur.haze}}"></stop></linearGradient>
+        <linearGradient id="agua" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{{cur.haze}}"></stop><stop offset="1" stop-color="{{cur.water}}"></stop></linearGradient>
+      </defs>
+      <rect width="1280" height="350" fill="url(#cielo)"></rect>
+      <circle cx="{{cur.sunX}}" cy="{{cur.sunY}}" r="42" fill="{{cur.sun}}"></circle>
+      <path d="M0 262C90 236 150 150 236 128C300 112 338 190 410 206C492 224 556 108 650 84C742 62 790 176 874 196C960 216 1020 136 1106 118C1180 104 1230 160 1280 178V350H0Z" fill="{{cur.far}}"></path>
+      <path d="M0 214C80 206 150 262 250 280C360 300 430 268 520 296C600 320 700 334 790 318C900 298 960 240 1060 222C1150 206 1220 230 1280 214V350H0Z" fill="{{cur.mid}}"></path>
+      <rect y="346" width="1280" height="234" fill="url(#agua)"></rect>
+      <path d="M0 346H1280C1200 372 1090 392 980 374C860 354 720 352 560 356C400 360 300 392 180 384C90 378 40 366 0 372Z" fill="{{cur.mid}}" opacity=".55"></path>
+      <g fill="{{cur.haze}}" opacity=".6"><rect x="150" y="420" width="190" height="3" rx="1.5"></rect><rect x="880" y="414" width="250" height="3" rx="1.5"></rect><rect x="300" y="500" width="130" height="4" rx="2"></rect><rect x="1010" y="512" width="180" height="4" rx="2"></rect></g>
+      <g transform="{{cur.boat}}">
+        <path d="M-142 12C-80 32 80 32 142 12C104 52 -104 52 -142 12Z" fill="{{cur.near}}" opacity=".5"></path>
+        <path d="M-22 -14C-26 -48 -18 -66 0 -66C20 -66 26 -46 24 -14Z" fill="#23302f"></path>
+        <path d="M4 -66C20 -64 26 -46 24 -14H8Z" fill="#3b4c49"></path>
+        <circle cx="2" cy="-80" r="13" fill="#d9a88a"></circle>
+        <path d="M-13 -82C-13 -102 17 -102 17 -82Z" fill="#f4efe4"></path>
+        <path d="M-58 -72L62 26" stroke="#e9d9bd" stroke-width="5" stroke-linecap="round"></path>
+        <path d="M56 14L88 40C82 50 68 46 60 38Z" fill="#e9d9bd"></path>
+        <path d="M-10 -52L-32 -48L-8 -32" fill="none" stroke="#3b4c49" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"></path>
+        <path d="M-150 -30C-138 -12 -100 -10 0 -10C100 -10 138 -12 150 -30C150 4 118 20 0 20C-118 20 -150 4 -150 -30Z" fill="#e4432f"></path>
+        <path d="M-147 -8C-120 8 120 8 147 -8C138 12 100 20 0 20C-100 20 -138 12 -147 -8Z" fill="#a92a20"></path>
+      </g>
+      <path d="M0 580V452C16 470 20 500 32 520C38 486 52 462 70 440C68 478 72 508 84 530C98 510 116 498 136 490C126 520 128 550 146 580Z" fill="{{cur.near}}"></path>
+      <path d="M1280 580V470C1262 490 1256 512 1246 530C1238 506 1226 490 1208 474C1212 508 1208 534 1198 552C1186 542 1172 536 1156 534C1166 552 1168 566 1164 580Z" fill="{{cur.near}}"></path>
+    </svg>
+        <sc-if value="{{big}}" hint-placeholder-val="{{ true }}"><p style="position: absolute; left: 16px; right: 16px; bottom: 22px; margin: 0; text-align: center; font-size: 22px; font-weight: 500"><span style="padding: 4px 12px; border-radius: 6px; background: rgba(16,19,19,.78)">{{cur.line}}</span></p></sc-if>
+        <sc-if value="{{menu}}" hint-placeholder-val="{{ false }}">
+          <div style="position: absolute; left: 300px; top: 20px; width: 300px; padding: 6px; border-radius: 10px; background: #1f2625; box-shadow: 0 16px 40px rgba(0,0,0,.5)">
+            <sc-for list="{{menuItems}}" as="i" hint-placeholder-count="11"><button type="button" onClick="{{i.run}}" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 100%; height: 34px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; border-radius: 6px; margin-top: {{i.gap}}; background: {{i.bg}}"><span>{{i.name}}</span><span style="color: #a9b4b1">{{i.key}}</span></button></sc-for>
+          </div>
+        </sc-if>
+        <sc-if value="{{sub}}" hint-placeholder-val="{{ false }}">
+          <div style="position: absolute; left: 606px; top: 100px; width: 210px; padding: 6px; border-radius: 10px; background: #1f2625; box-shadow: 0 16px 40px rgba(0,0,0,.5)">
+            <sc-for list="{{speeds}}" as="v" hint-placeholder-count="5"><button type="button" onClick="{{v.run}}" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 100%; height: 34px; padding: 0 10px; text-align: left; border-radius: 6px; color: {{v.ink}}">{{v.name}}</button></sc-for>
+          </div>
+        </sc-if>
+      </main>
+      <sc-if value="{{list}}" hint-placeholder-val="{{ true }}">
+        <aside style="flex: none; width: 270px; display: flex; flex-direction: column; background: #171c1b">
+          <div style="display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 6px 16px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Lista de reproducción</h2><button type="button" onClick="{{noop}}" aria-label="Agregar a la lista" title="Agregar a la lista" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 40px; height: 40px; flex: none; display: grid; place-items: center; padding: 0; "><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4V16M4 10H16"></path></svg></button></div>
+          <sc-for list="{{items}}" as="v" hint-placeholder-count="6"><button type="button" onClick="{{v.go}}" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; height: 48px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; background: {{v.bg}}; color: {{v.ink}}"><span>{{v.name}}</span><span style="color: #a9b4b1; font-variant-numeric: tabular-nums">{{v.dur}}</span></button></sc-for>
+          <p style="margin: auto 16px 14px; color: #a9b4b1">6 videos, 7:58:12 en total</p>
+        </aside>
+      </sc-if>
+    </div>
+    <footer style="flex: none; padding: 12px 16px 6px">
+      <sc-if value="{{strip}}" hint-placeholder-val="{{ true }}"><div style="display: flex; gap: 6px; padding: 2px 2px 14px"><sc-for list="{{scenes}}" as="s" hint-placeholder-count="8"><button type="button" onClick="{{s.go}}" aria-label="{{s.label}}" title="{{s.time}}" style="flex: 1 1 0; min-width: 0; padding: 0; border: 0; background: none; cursor: pointer"><svg viewBox="0 0 160 84" preserveAspectRatio="xMidYMid slice" aria-hidden="true" style="display: block; width: 100%; height: 58px; border-radius: 6px; margin-bottom: 0; box-shadow: {{s.ring}}">
+              <rect width="160" height="84" fill="{{s.haze}}"></rect><rect width="160" height="26" fill="{{s.sky}}"></rect>
+              <circle cx="{{s.tx}}" cy="{{s.ty}}" r="6" fill="{{s.sun}}"></circle>
+              <path d="M0 38C20 30 28 18 44 20C58 22 66 10 82 12C100 14 112 28 128 20C142 14 152 22 160 26V52H0Z" fill="{{s.far}}"></path>
+              <path d="M0 32C20 32 40 44 70 46C100 48 130 32 160 32V52H0Z" fill="{{s.mid}}"></path>
+              <rect y="52" width="160" height="32" fill="{{s.water}}"></rect>
+              <g transform="{{s.mini}}"><path d="M-3 -2C-3 -11 5 -11 5 -2Z" fill="#23302f"></path><path d="M-18 -5C-12 -1 12 -1 18 -5C18 3 8 4 0 4C-8 4 -18 3 -18 -5Z" fill="#e4432f"></path></g>
+            </svg></button></sc-for></div></sc-if>
+      <input id="avance" type="range" min="0" max="{{dur}}" step="1" value="{{t}}" onChange="{{seek}}" aria-label="Posición del video" aria-valuetext="{{now}}" style="display: block; width: 100%; background: {{fill}}">
+      <div style="display: flex; align-items: center; justify-content: space-between; padding-top: 6px">
+        <div style="display: flex; align-items: center"><button type="button" onClick="{{prev}}" aria-label="Video anterior" title="Video anterior" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 40px; height: 40px; flex: none; display: grid; place-items: center; padding: 0; "><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4V16M16 4L8 10L16 16Z"></path></svg></button><button type="button" onClick="{{toggle}}" aria-label="{{playLabel}}" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 44px; height: 44px; display: grid; place-items: center; padding: 0"><svg width="26" height="26" viewBox="0 0 28 28" fill="currentColor" aria-hidden="true"><path d="{{playIcon}}"></path></svg></button><button type="button" onClick="{{next}}" aria-label="Video siguiente" title="Video siguiente" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 40px; height: 40px; flex: none; display: grid; place-items: center; padding: 0; "><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4V16M4 4L12 10L4 16Z"></path></svg></button><span style="padding-left: 10px; white-space: nowrap; font-variant-numeric: tabular-nums">{{now}} <span style="color: #a9b4b1">/ {{total}}</span></span></div>
+        <sc-if value="{{big}}" hint-placeholder-val="{{ true }}"><div style="display: flex; align-items: center"><button type="button" onClick="{{mute}}" aria-label="Silenciar o activar sonido" title="Silenciar o activar sonido" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 40px; height: 40px; flex: none; display: grid; place-items: center; padding: 0; "><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8H6L10 4.5V15.5L6 12H3ZM13 7.5C14.4 9 14.4 11 13 12.5M15.5 5C18 8 18 12 15.5 15"></path></svg></button><input id="volumen" type="range" min="0" max="100" value="{{vol}}" onChange="{{setVol}}" aria-label="Volumen" style="width: 90px; margin: 0 10px 0 4px; background: {{volFill}}"><button type="button" onClick="{{faster}}" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; height: 40px; padding: 0 8px; color: #f3f5f4">{{speed}}</button><button type="button" onClick="{{toggleStrip}}" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; height: 40px; padding: 0 8px; color: {{stripInk}}">Escenas</button><button type="button" onClick="{{toggleList}}" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; height: 40px; padding: 0 8px; color: {{listInk}}">Lista</button><button type="button" onClick="{{openMenu}}" aria-label="Más opciones" title="Más opciones" style="border: 0; background: none; color: #f3f5f4; font: inherit; cursor: pointer; width: 40px; height: 40px; flex: none; display: grid; place-items: center; padding: 0; "><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10H4.01M10 10H10.01M16 10H16.01"></path></svg></button></div></sc-if>
+      </div>
+    </footer>
+  </div>
+  </sc-if>
+  <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 48px; display: flex; align-items: center; justify-content: center; background: #241c2a">
+    <span role="img" aria-label="Inicio" style="width: 44px; height: 44px; display: grid; place-items: center"><svg width="26" height="26" viewBox="0 0 48 48" aria-hidden="true"><path d="M6 6H22V22H6ZM26 6H42V22H26ZM6 26H22V42H6ZM26 26H42V42H26Z" fill="#8fc3dc"></path></svg></span><span role="img" aria-label="Buscar" style="width: 44px; height: 44px; display: grid; place-items: center"><svg width="26" height="26" viewBox="0 0 48 48" aria-hidden="true"><circle cx="21" cy="21" r="12" fill="none" stroke="#f3f5f4" stroke-width="4"></circle><path d="M30 30L41 41" stroke="#f3f5f4" stroke-width="4" stroke-linecap="round"></path></svg></span><span role="img" aria-label="Explorador de archivos" style="width: 44px; height: 44px; display: grid; place-items: center"><svg width="26" height="26" viewBox="0 0 48 48" aria-hidden="true"><path d="M4 12C4 10 5 9 7 9H18L22 13H41C43 13 44 14 44 16V20H4Z" fill="#c99a3d"></path><path d="M4 18H44V37C44 39 43 40 41 40H7C5 40 4 39 4 37Z" fill="#efc566"></path></svg></span><span role="img" aria-label="Navegador" style="width: 44px; height: 44px; display: grid; place-items: center"><svg width="26" height="26" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="19" fill="#4b9aa8"></circle><path d="M5 24H43M24 5C12 16 12 32 24 43C36 32 36 16 24 5Z" fill="none" stroke="#e6f3f2" stroke-width="3"></path></svg></span>
+    <button type="button" onClick="{{restore}}" aria-label="Reproductor" style="position: relative; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 6px; background: #43364b; display: grid; place-items: center; cursor: pointer"><svg width="28" height="28" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="10" fill="#101313"></rect><path d="M18 14L35 24L18 34Z" fill="#e4432f" stroke="#e4432f" stroke-width="4" stroke-linejoin="round"></path></svg><span style="position: absolute; left: 14px; right: 14px; bottom: 1px; height: 3px; border-radius: 2px; background: #ff6a55"></span></button>
+    <div style="position: absolute; right: 16px; display: flex; align-items: center; gap: 14px; font-size: 13px; line-height: 1.3; text-align: right"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" role="img" aria-label="Wi-Fi conectado"><path d="M2 8C7 3.500 13 3.500 18 8M5 11.500C8 8.800 12 8.800 15 11.500M8.300 14.800C9.300 14 10.700 14 11.700 14.800"></path></svg><span>20:14<br>21/12/2026</span></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"modo":{"editor":null,"default":"ventana"},"$preview":{"width":1600,"height":900}}'>
+const SCENES = [
+  [0, '#8fb3b5', '#dfe6d9', '#a3bdb8', '#5f8580', '#5c8a88', '#1d3a38', '#fbf6e2', 980, 90, 260, .8, 'Salimos antes de que despierte el viento.'],
+  [744, '#6fa3ad', '#d3e4dc', '#8fb4b3', '#477a78', '#3f7a7c', '#16393a', '#fdf8e6', 860, 70, 420, .9, 'Rema despacio. Aquí todo se oye.'],
+  [1512, '#4d93a3', '#bfdcd6', '#79a9a9', '#35706c', '#2b6c70', '#123434', '#fffbea', 500, 60, 860, .7, '¿Ves la otra orilla? Yo tampoco.'],
+  [2310, '#5a9a9c', '#cfe3d2', '#84b0a4', '#3c7566', '#33706a', '#14362f', '#fffbea', 470, 74, 700, 1.15, 'Nadie sabe qué tan hondo es.'],
+  [3096, '#93a9a8', '#ccd6d1', '#a4b5b2', '#6d8784', '#64807f', '#2a4141', '#e6ebe4', 760, 120, 380, .75, 'Se viene la niebla.'],
+  [3870, '#6e8488', '#aebdbc', '#83989a', '#506a6d', '#466265', '#1c3033', '#d5dedb', 300, 110, 900, .6, 'No sueltes el remo.'],
+  [4662, '#c98d86', '#f2d3c0', '#b98f8d', '#7a6269', '#7c6670', '#33262e', '#fff1dc', 520, 170, 620, .95, 'Mira. Ya se abre el cielo.'],
+  [5418, '#4b4560', '#a98a9a', '#6f6079', '#443c57', '#3b3650', '#1a1726', '#f6e9e2', 930, 80, 780, .7, 'Mañana volvemos a cruzar.']
+];
+const KEYS = ['at', 'sky', 'haze', 'far', 'mid', 'water', 'near', 'sun', 'sunX', 'sunY', 'x', 'k', 'line'];
+const fmt = (n) => Math.floor(n / 3600) + ':' + String(Math.floor(n / 60) % 60).padStart(2, '0') + ':' + String(Math.floor(n) % 60).padStart(2, '0');
+const SPEEDS = [0.5, 1, 1.25, 1.5, 2];
+const LIST = [['El lago quieto', 6138], ['Dunas del norte', 5472], ['Última función', 6024], ['Ciudad de noche', 5310], ['Niebla baja', 3228], ['La otra orilla', 2520]];
+class Component extends DCLogic {
+  state = { t: 2536, n: 0, play: false, vol: 70, sp: 1, strip: true, list: true, max: false, shown: true,
+    mode: this.props.modo === 'mini' ? 'mini' : 'big', menu: this.props.modo === 'menu', sub: this.props.modo === 'menu' };
+  componentDidMount() { this.clock = setInterval(() => { if (this.state.play) this.setState((s) => { const t = Math.min(LIST[s.n][1], s.t + SPEEDS[s.sp] / 2); return { t, play: t < LIST[s.n][1] }; }); }, 500); }
+  componentWillUnmount() { clearInterval(this.clock); }
+  renderVals() {
+    const s = this.state, dur = LIST[s.n][1], mini = s.mode === 'mini', big = !mini, shut = { menu: false, sub: false };
+    const all = SCENES.map((r) => { const o = Object.fromEntries(KEYS.map((k, i) => [k, r[i]])); o.at = Math.round(o.at * dur / 6138); return o; });
+    const on = all.reduce((a, c, i) => (s.t >= c.at ? i : a), 0), c = all[on];
+    const bar = (p) => 'linear-gradient(to right, #ff6a55 ' + p + '%, #3a4341 ' + p + '%)';
+    const pick = (n) => this.setState({ n, t: 0, ...shut });
+    const ink = (v) => (v ? '#ff6a55' : '#a9b4b1');
+    const close = () => this.setState(shut);
+    const M = (name, key, run, gap, bg) => ({ name, key, run: run || close, gap: gap ? '8px' : '0', bg: bg ? '#33403d' : 'transparent' });
+    return {
+      mini, big, open: s.shown, menu: big && s.menu, sub: big && s.menu && s.sub, strip: big && s.strip, list: big && s.list,
+      w: mini ? { l: '1144px', t: '512px', w: '432px', h: '316px', r: '10px' } : s.max ? { l: '0px', t: '0px', w: '1600px', h: '852px', r: '0px' } : { l: '230px', t: '48px', w: '1200px', h: '764px', r: '10px' },
+      title: LIST[s.n][0], cur: { ...c, boat: 'translate(' + c.x + ' 420) scale(' + c.k + ')' },
+      scenes: all.map((c, i) => ({ ...c, time: fmt(c.at), label: 'Ir a la escena en ' + fmt(c.at), tx: c.sunX / 8, ty: c.sunY / 7,
+        mini: 'translate(' + c.x / 8 + ' 64) scale(' + c.k + ')', ring: i === on ? '0 0 0 2px #ff6a55' : 'none', go: () => this.setState({ t: c.at, ...shut }) })),
+      items: LIST.map(([name, d], i) => ({ name, dur: fmt(d), go: () => pick(i), bg: i === s.n ? '#2a3331' : 'transparent', ink: i === s.n ? '#ff6a55' : '#f3f5f4' })),
+      menuItems: [
+        M('Abrir archivo', 'Ctrl+O'), M('Abrir URL', 'Ctrl+U'),
+        M('Velocidad', '›', () => this.setState({ sub: !s.sub }), true, s.sub), M('Audio y ecualizador', '›'), M('Subtítulos', '›'), M('Relación de aspecto', '›'),
+        M('Repetir tramo A-B', 'R', null, true), M('Capturar fotograma', 'Ctrl+E'),
+        M('Modo mini', 'M', () => this.setState({ mode: 'mini', ...shut }), true), M(s.max ? 'Restaurar ventana' : 'Maximizar', 'F', () => this.setState({ max: !s.max, ...shut })), M('Preferencias', 'F5')
+      ],
+      speeds: SPEEDS.map((v, i) => ({ name: v === 1 ? 'Normal' : v + '×', ink: ink(i === s.sp), run: () => this.setState({ sp: i, ...shut }) })),
+      t: Math.floor(s.t), dur, now: fmt(s.t), total: fmt(dur), fill: bar(s.t / dur * 100), seek: (e) => this.setState({ t: +e.target.value }),
+      toggle: () => this.setState({ play: !s.play }), playLabel: s.play ? 'Pausar' : 'Reproducir', playIcon: s.play ? 'M7 5H12V23H7ZM16 5H21V23H16Z' : 'M8 4.5L23 14L8 23.5Z',
+      prev: () => pick((s.n + 5) % 6), next: () => pick((s.n + 1) % 6),
+      vol: s.vol, volFill: bar(s.vol), setVol: (e) => this.setState({ vol: +e.target.value }), mute: () => this.setState({ vol: s.vol ? 0 : 70 }),
+      speed: SPEEDS[s.sp] + '×', faster: () => this.setState({ sp: (s.sp + 1) % 5 }),
+      stripInk: ink(s.strip), toggleStrip: () => this.setState({ strip: !s.strip }), listInk: ink(s.list), toggleList: () => this.setState({ list: !s.list }),
+      openMenu: (e) => { e.preventDefault(); this.setState({ menu: !s.menu, sub: false }); },
+      goMini: () => this.setState({ mode: 'mini', ...shut }), goBig: () => this.setState({ mode: 'big' }), toggleMax: () => this.setState({ max: !s.max }),
+      hide: () => this.setState({ shown: false, ...shut }), restore: () => this.setState({ shown: !s.shown }), noop: () => {}
+    };
+  }
+}
+</script>
+</body>
+</html>

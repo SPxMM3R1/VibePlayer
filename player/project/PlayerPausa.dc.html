@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>En pausa</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&family=Saira+Extra+Condensed:wght@500&family=Roboto+Condensed:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#101313}
+a{color:#f3f5f4}a:hover{color:#ff3d6e}
+button,a{transition:color .15s}
+button:hover{color:#ff3d6e!important}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #ff3d6e;outline-offset:2px}
+input[type=range]{appearance:none;-webkit-appearance:none;margin:0;height:4px;border-radius:2px;cursor:pointer}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#fff}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:#fff}
+#avance::-webkit-slider-thumb{opacity:0}#avance:hover::-webkit-slider-thumb,#avance:focus-visible::-webkit-slider-thumb{opacity:1}#avance::-moz-range-thumb{opacity:0}
+</style>
+</helmet>
+<div style="width: 1600px; height: 900px"><dc-import name="Player" modo="pausa" hint-size="1600px,900px"></dc-import></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1600,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
