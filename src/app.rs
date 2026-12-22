@@ -218,7 +218,7 @@ fn page(tab: usize) -> [Vec<Row>; 2] {
                 Check("Iniciar la reproducción en pantalla completa", |s| &mut s.play_fullscreen), Check("Búsqueda exacta (más lenta)", |s| &mut s.exact_seek),
                 Pick("Paso para adelantar:", vec!["5 s", "10 s", "30 s"], |s| &mut s.step)]],
         1 => [vec![Head("Aceleración de hardware"), Check("Decodificar con la tarjeta gráfica", |s| &mut s.hardware), Head("Desentrelazar"), Pick("Modo:", vec!["Auto", "Desactivar"], |s| &mut s.deinterlace)],
-            vec![Head("Proyección"), Pick("Formato de imagen:", vec!["Original", "16:9", "4:3", "2.35:1"], |s| &mut s.aspect)]],
+            vec![Head("Proyección"), Pick("Formato de imagen:", vec!["Original", "16:9", "4:3", "2.35:1"], |s| &mut s.aspect), Head("HDR"), Check("Llevar videos normales a HDR", |s| &mut s.auto_hdr)]],
         2 => [vec![Head("Configuración general"), Pick("Altavoces:", vec!["Automático", "Estéreo", "5.1", "7.1"], |s| &mut s.channels), Check("Enviar audio original por HDMI o S/PDIF", |s| &mut s.bitstream)],
             vec![Head("Sincronización de labios"), Delay(|s| &mut s.audio_delay)]],
         _ => {
@@ -232,7 +232,7 @@ fn page(tab: usize) -> [Vec<Row>; 2] {
         }
     }
 }
-const BOOSTS: [(&str, Get<bool>); 4] = [("Movimiento más fluido", |s| &mut s.smooth), ("Realce de detalle", |s| &mut s.detail), ("Realce de luz", |s| &mut s.light), ("Refuerzo de audio", |s| &mut s.audio_boost)];
+const BOOSTS: [(&str, Get<bool>); 5] = [("Movimiento más fluido", |s| &mut s.smooth), ("Realce de detalle", |s| &mut s.detail), ("Realce de luz", |s| &mut s.light), ("HDR automático", |s| &mut s.auto_hdr), ("Refuerzo de audio", |s| &mut s.audio_boost)];
 
 pub struct Config { pub w: Win, pub tab: usize, old: Settings, focus: Option<Act> }
 pub struct List { pub w: Win, scroll: f32, sel: Option<usize> }
@@ -363,8 +363,8 @@ impl App {
         let info = self.info.as_ref().map_or(0.0, |l| l.iter().map(|t| self.gfx.text_width(t, 13.0, false)).fold(120.0, f32::max) + 36.0);
         let osd = match &self.osd { Some(Notice::Text(t)) => (self.gfx.text_width(t, 16.0, false) + 40.0).max(132.0), _ => 132.0 };
         let clock = self.gfx.text_width("0:00:00 / 0:00:00", 12.0, false);
-        Areas { panel: r(0.0, h - PANEL, w, PANEL), seek: r(10.0, h - PANEL, w - clock - 31.0, 30.0), boosts: r(((w - 300.0) / 2.0 - 165.0).max(8.0), h - 98.0 - 206.0, 300.0, 206.0),
-            sound: r(w - 232.0, h - 146.0, 220.0, 48.0), info: r(w - 24.0 - info, 24.0, info, 142.0), osd: r(24.0, 24.0, osd, 64.0) }
+        Areas { panel: r(0.0, h - PANEL, w, PANEL), seek: r(10.0, h - PANEL, w - clock - 31.0, 30.0), boosts: r(((w - 300.0) / 2.0 - 165.0).max(8.0), h - 98.0 - 244.0, 300.0, 244.0),
+            sound: r(w - 232.0, h - 146.0, 220.0, 48.0), info: r(w - 24.0 - info, 24.0, info, 164.0), osd: r(24.0, 24.0, osd, 64.0) }
     }
 
     fn busy(&self) -> bool { !self.player.loaded || self.over.pressed.is_some_and(Act::slider) || self.open != Open::None || !self.popups.is_empty() }
@@ -513,7 +513,9 @@ impl App {
             Act::List => self.toggle_list(), Act::Info => self.toggle_info(),
             Act::Boosts => self.open = if self.open == Open::Boosts { Open::None } else { Open::Boosts },
             Act::Sound => self.open = if self.open == Open::Sound { Open::None } else { Open::Sound },
-            Act::Boost(i) => { let v = BOOSTS[i].1(&mut p.settings); *v = !*v; p.apply(); p.settings.save() }
+            Act::Boost(i) => { let v = BOOSTS[i].1(&mut p.settings); *v = !*v; p.apply(); p.settings.save();
+                if BOOSTS[i].0.starts_with("HDR") && p.settings.auto_hdr && p.loaded && !p.hdr_output() { p.notice = Some(Notice::Text("Activa HDR en Windows para notarlo".into())) }
+            }
             Act::Min => unsafe { let _ = ShowWindow(self.main.h, SW_MINIMIZE); }, Act::Max => self.maximize(), Act::Close => self.quit(),
             Act::ListAdd => self.ask(Ask::Add), Act::ListClose => self.toggle_list(),
             Act::ListRow(i) => if let Some(l) = &mut self.list { l.sel = Some(i); l.w.dirty = true },

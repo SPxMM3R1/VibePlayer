@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 pub const EXTENSIONS: [&str; 24] = ["mkv", "mp4", "m4v", "avi", "mov", "wmv", "webm", "ts", "m2ts", "mts", "mpg", "mpeg", "flv", "ogv",
     "vob", "3gp", "divx", "mp3", "flac", "m4a", "ogg", "opus", "wav", "aac"];
 pub const SUBTITLES: [&str; 6] = ["srt", "ass", "ssa", "sub", "vtt", "sup"];
-pub const OBSERVED: [&str; 8] = ["time-pos", "duration", "pause", "volume", "mute", "eof-reached", "sub-visibility", "loop-file"];
+pub const OBSERVED: [&str; 9] = ["time-pos", "duration", "pause", "volume", "mute", "eof-reached", "sub-visibility", "loop-file", "video-params/gamma"];
 
 fn has(p: &str, list: &[&str]) -> bool {
     Path::new(p).extension().and_then(|e| e.to_str()).is_some_and(|e| list.contains(&e.to_ascii_lowercase().as_str()))
@@ -32,6 +32,8 @@ pub struct Player {
     pub time: f64,
     pub duration: f64,
     pub volume: f64,
+    /// Curva de luz del video: "pq" y "hlg" son HDR. Vacía si aún no se conoce.
+    pub gamma: String,
     pub notice: Option<Notice>,
     /// Se acaba de abrir un archivo.
     pub opened: bool,
@@ -57,7 +59,7 @@ pub fn start_engine(window: isize, volume: f64, on: impl Fn(Msg) + Send + 'stati
 impl Player {
     pub fn new(settings: Settings) -> Self {
         Player { mpv: None, volume: settings.volume, settings, items: vec![], index: None, loaded: false, paused: false, ended: false,
-            looping: false, muted: false, subs: true, time: 0.0, duration: 0.0, notice: None, opened: false }
+            looping: false, muted: false, subs: true, time: 0.0, duration: 0.0, gamma: String::new(), notice: None, opened: false }
     }
 
     pub fn ready(&mut self, m: Mpv) {
@@ -92,6 +94,7 @@ impl Player {
                     "mute" => self.muted = yes,
                     "sub-visibility" => self.subs = yes,
                     "loop-file" => self.looping = !matches!(v.as_deref(), None | Some("no") | Some("0")),
+                    "video-params/gamma" => { self.gamma = v.unwrap_or_default(); self.apply_hdr() }
                     "eof-reached" => {
                         let next = self.index.map_or(0, |i| i + 1);
                         if yes && !self.ended && self.settings.auto_next && next < self.items.len() { self.go(next); }
@@ -129,6 +132,17 @@ impl Player {
         self.set("gamma", if s.light { "8" } else { "0" });
         self.set("contrast", if s.light { "4" } else { "0" });
         self.set("af", if s.audio_boost && !s.bitstream { "lavfi=[dynaudnorm=f=250:g=15:m=6]" } else { "" });
+        self.apply_hdr();
+    }
+
+    pub fn is_hdr(&self) -> bool { matches!(self.gamma.as_str(), "pq" | "hlg") }
+    /// La salida va en HDR: depende del monitor y de que Windows lo tenga activado.
+    pub fn hdr_output(&self) -> bool { self.mpv.as_ref().and_then(|m| m.get("video-target-params/gamma")).is_some_and(|g| g == "pq") }
+    /// Lleva el video normal (SDR) al brillo del monitor HDR. En un video que ya es HDR quemaría las luces.
+    fn apply_hdr(&self) {
+        let on = self.settings.auto_hdr && !self.gamma.is_empty() && !self.is_hdr();
+        self.set("tone-mapping", if on { "bt.2446a" } else { "auto" });
+        self.flag("inverse-tone-mapping", on);
     }
 
     /// Abre archivos, carpetas o una dirección. Con un solo archivo, la lista toma los videos de su carpeta.
@@ -229,6 +243,9 @@ impl Player {
         vec![format!("Video: {}, {} × {}, {} fps", g("video-format"), g("width"), g("height"), (m.number("container-fps") * 1000.0).round() / 1000.0),
             format!("Audio: {}, {} canales", g("audio-codec-name"), g("audio-params/channel-count")),
             format!("Decodificación: {}", hw.map_or("procesador".into(), |h| format!("GPU ({h})"))),
+            format!("Rango: {}", match (self.is_hdr(), self.hdr_output()) {
+                (true, true) => "HDR", (true, false) => "HDR, adaptado a pantalla normal",
+                (false, true) if self.settings.auto_hdr => "normal, llevado a HDR", _ => "normal" }),
             format!("Fotogramas perdidos: {}", m.get("frame-drop-count").unwrap_or("0".into()))]
     }
 

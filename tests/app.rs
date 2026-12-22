@@ -51,6 +51,8 @@ fn main() {
     std::fs::hard_link(root.join("recursos/native/libmpv-2.dll"), base.join("libmpv-2.dll")).expect("falta recursos/native/libmpv-2.dll");
     let jobs: Vec<_> = (1..=2).map(|n| Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=40", "-f", "lavfi", "-i", "sine=d=40", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
         .arg(v.join(format!("Prueba {n}.mp4"))).spawn().expect("falta ffmpeg")).collect();
+    assert!(Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=8", "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le",
+        "-x265-params", "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc"]).arg(d.join("hdr.mp4")).status().unwrap().success());
     for mut j in jobs { assert!(j.wait().unwrap().success()) }
     std::fs::write(v.join("Prueba 1.srt"), "1\n00:00:00,000 --> 00:00:39,000\nSubtítulo de prueba: ñ á é\n").unwrap();
     std::fs::write(d.join("malo.mp4"), "no es un video").unwrap();
@@ -93,14 +95,20 @@ fn main() {
     ok("clic en pausa", click(true, Act::Play) && is!(|a| a.player.paused), ""); click(true, Act::Play);
     ok("clic en la línea de tiempo", click(true, Act::Seek) && wait(1500, |a| (a.player.time - 20.0).abs() < 3.0), time());
     ok("panel de mejoras", click(true, Act::Boosts) && click(true, Act::Boost(1)) && prop("glsl-shaders").contains("detalle"), "");
-    for i in [0, 2, 3] { click(true, Act::Boost(i)); }
+    for i in [0, 2, 3, 4] { click(true, Act::Boost(i)); }
     ok("todas las mejoras", prop("interpolation") == "yes" && prop("af").contains("dynaudnorm") && prop("gamma").starts_with('8'), format!("{} {} {}", prop("interpolation"), prop("af"), prop("gamma")));
-    for i in 0..4 { click(true, Act::Boost(i)); }
-    ok("mejoras apagadas", prop("interpolation") == "no" && prop("glsl-shaders").is_empty() && prop("gamma").starts_with('0') && prop("af").is_empty(), "");
+    ok("HDR automático en video normal", prop("inverse-tone-mapping") == "yes" && prop("tone-mapping") == "bt.2446a", app::with(|a| a.player.gamma.clone()));
+    app::with(|a| a.player.open(vec![d.join("hdr.mp4").to_string_lossy().into()]));
+    ok("no toca un video HDR", wait(5000, |a| a.player.is_hdr() && a.player.time > 0.0) && prop("inverse-tone-mapping") == "no" && prop("tone-mapping") == "auto", app::with(|a| a.player.gamma.clone()));
+    app::with(|a| a.player.open(vec![v.join("Prueba 2.mp4").to_string_lossy().into()]));
+    ok("vuelve en el siguiente video normal", wait(5000, |a| !a.player.is_hdr() && a.player.loaded && a.player.time > 0.0 && !a.player.gamma.is_empty()) && prop("inverse-tone-mapping") == "yes", "");
+    app::with(|a| a.show_panel()); app::pump(100);
+    for i in 0..5 { click(true, Act::Boost(i)); }
+    ok("mejoras apagadas", prop("inverse-tone-mapping") == "no" && prop("interpolation") == "no" && prop("glsl-shaders").is_empty() && prop("gamma").starts_with('0') && prop("af").is_empty(), "");
     click(true, Act::Boosts);
     ok("volumen con el ratón", click(true, Act::Sound) && click(true, Act::Volume) && is!(|a| a.player.volume == 50.0), app::with(|a| a.player.volume));
     app::with(|a| a.player.set_volume(0.0)); click(true, Act::Sound);
-    ok("información", click(true, Act::Info) && is!(|a| a.info.as_ref().is_some_and(|i| i.len() == 4)), app::with(|a| a.info.clone().unwrap_or_default().join(" | "))); click(true, Act::Info);
+    ok("información", click(true, Act::Info) && is!(|a| a.info.as_ref().is_some_and(|i| i.len() == 5)), app::with(|a| a.info.clone().unwrap_or_default().join(" | "))); click(true, Act::Info);
     // El cursor sale del panel: sobre él, los controles no se ocultan.
     app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 200) });
     ok("el panel se oculta", wait(4000, |a| !a.panel), "");
@@ -137,6 +145,8 @@ fn main() {
         let main = app::with(|a| a.main.h);
         let go = |y| unsafe { let _ = SetWindowPos(main, HWND_TOPMOST, 200, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); };
         app::with(|a| { a.player.go(0); }); go(150); app::pump(900);
+        app::with(|a| a.edit(|s| s.auto_hdr = true)); app::pump(1500);
+        ok("fluido con HDR automático", app::with(|a| a.player.mpv.as_ref().unwrap().number("frame-drop-count")) < 6.0, app::with(|a| a.player.details().join(" | ")));
         app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 100); a.act(Act::Boosts); a.act(Act::Info) }); app::pump(500); shot(main, &out.join("r2.bmp"));
         app::with(|a| { a.act(Act::Boosts); a.act(Act::Info); a.menu(Some((330.0, 20.0))) }); app::pump(500); shot(main, &out.join("r4.bmp")); app::with(|a| a.close_popups(0));
         app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 200) }); ok("panel oculto a la vista", wait(4000, |a| !a.panel), ""); app::pump(200); shot(main, &out.join("r3.bmp"));
