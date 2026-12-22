@@ -57,53 +57,53 @@ Root: HKCU; Subkey: "Software\VibePlayer"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "VibePlayer"
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Reproductor de video minimalista"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "VibePlayer"; ValueData: "Software\VibePlayer\Capabilities"; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\Classes\.mkv\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.mkv\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mkv"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.mp4\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.mp4\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp4"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.m4v\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.m4v\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4v"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.avi\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.avi\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".avi"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.mov\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.mov\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mov"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.wmv\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.wmv\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wmv"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.webm\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.webm\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webm"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.ts\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.ts\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ts"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.m2ts\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.m2ts\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m2ts"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.mts\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.mts\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mts"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.mpg\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.mpg\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mpg"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.mpeg\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.mpeg\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mpeg"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.flv\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.flv\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".flv"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.ogv\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.ogv\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ogv"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.vob\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.vob\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".vob"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.3gp\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.3gp\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".3gp"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.divx\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.divx\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".divx"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp3"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".flac"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4a"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ogg"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".opus"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wav"; ValueData: "VibePlayer.Archivo"
-Root: HKCU; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: none; ValueName: "VibePlayer.Archivo"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: string; ValueName: "VibePlayer.Archivo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\VibePlayer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aac"; ValueData: "VibePlayer.Archivo"
 
 [Run]
