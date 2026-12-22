@@ -1,0 +1,3 @@
+# El ejecutable no depende del paquete Visual C++ Redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

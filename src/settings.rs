@@ -1,0 +1,70 @@
+//! Ajustes guardados en %APPDATA%\VibePlayer\settings.json, con el mismo formato que la versión 0.0.1.
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+pub const FONTS: [&str; 7] = ["Google Sans", "Segoe UI Variable (WinUI)", "Inter", "Geist", "Manrope", "Figtree", "DM Sans"];
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Settings {
+    pub ui_font: String,
+    pub on_top: bool,
+    pub app_fullscreen: bool,
+    pub auto_next: bool,
+    pub resume: bool,
+    pub play_fullscreen: bool,
+    pub exact_seek: bool,
+    pub step: String,
+    pub capture_folder: String,
+    pub hardware: bool,
+    pub deinterlace: String,
+    pub aspect: String,
+    pub channels: String,
+    pub bitstream: bool,
+    pub audio_delay: i32,
+    pub sub_font: String,
+    pub sub_size: String,
+    pub sub_color: String,
+    pub sub_codepage: String,
+    pub sub_auto: bool,
+    pub sub_delay: i32,
+    pub smooth: bool,
+    pub detail: bool,
+    pub light: bool,
+    pub audio_boost: bool,
+    pub volume: f64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let s = String::from;
+        Settings {
+            ui_font: s(FONTS[0]), on_top: false, app_fullscreen: false, auto_next: false, resume: false, play_fullscreen: false,
+            exact_seek: false, step: s("10 s"), capture_folder: crate::win::pictures(), hardware: true, deinterlace: s("Auto"),
+            aspect: s("Original"), channels: s("Automático"), bitstream: false, audio_delay: 0, sub_font: s("Agency FB"),
+            sub_size: s("Normal"), sub_color: s("Amarillo"), sub_codepage: s("Automática"), sub_auto: true, sub_delay: 0,
+            smooth: false, detail: false, light: false, audio_boost: false, volume: 70.0,
+        }
+    }
+}
+
+/// `VIBEPLAYER_DATA` permite usar otra carpeta, por ejemplo en pruebas.
+pub fn folder() -> PathBuf {
+    match std::env::var_os("VIBEPLAYER_DATA").filter(|v| !v.is_empty()) {
+        Some(v) => v.into(),
+        None => PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("VibePlayer"),
+    }
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        std::fs::read_to_string(folder().join("settings.json")).ok()
+            .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()).unwrap_or_default()
+    }
+    pub fn save(&self) {
+        let dir = folder();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(t) = serde_json::to_string_pretty(self) { let _ = std::fs::write(dir.join("settings.json"), t); }
+    }
+    pub fn step_seconds(&self) -> f64 { self.step.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(10.0) }
+}

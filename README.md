@@ -1,6 +1,6 @@
 # VibePlayer
 
-Reproductor de video minimalista para Windows, hecho con C#, WPF y [libmpv](https://mpv.io).
+Reproductor de video minimalista para Windows, hecho con Rust y [libmpv](https://mpv.io).
 
 - El video ocupa la ventana y los controles aparecen solo al mover el cursor.
 - Mica en las ventanas y acrílico sobre el video (Windows 11 22H2 o posterior).
@@ -8,17 +8,27 @@ Reproductor de video minimalista para Windows, hecho con C#, WPF y [libmpv](http
 
 ## Requisitos
 
-Windows 10 u 11 de 64 bits y [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0).
+Windows 10 u 11 de 64 bits. No hay que instalar nada más.
 
 ## Compilar
 
-GitHub Actions compila cada cambio en `main`: el resultado queda en la pestaña **Actions**, como `VibePlayer-windows-x64`. Una etiqueta `v*` crea además una versión descargable.
+GitHub Actions compila cada cambio: el resultado queda en la pestaña **Actions**, como `VibePlayer-windows-x64`. Una etiqueta `v*` crea además una versión descargable.
 
-En tu equipo, con el SDK de .NET 8, copia `libmpv-2.dll` en `app/native` (ver [LEEME](app/native/LEEME.md)) y ejecuta:
+En tu equipo, con [Rust](https://rustup.rs), copia `libmpv-2.dll` en `recursos/native` (ver [LEEME](recursos/native/LEEME.md)) y ejecuta:
 
 ```powershell
-dotnet build app -c Release
+.\empaquetar.ps1
 ```
+
+El programa queda en `publicado`. Con las herramientas GNU de Rust el `.exe` no lleva icono; con las de Microsoft, sí.
+
+La prueba completa usa videos generados con ffmpeg y abre la ventana fuera de la pantalla:
+
+```powershell
+$env:VIBEPLAYER_PRUEBAS = "1"; cargo test
+```
+
+La versión 0.0.1, en C# y WPF, está en la etiqueta `v0.0.1`.
 
 ## Atajos
 
@@ -36,5 +46,5 @@ dotnet build app -c Release
 
 ## Componentes de terceros
 
-- libmpv y FFmpeg, bajo LGPL. Se enlazan como DLL reemplazable; detalles y código fuente en [app/native](app/native/LEEME.md).
-- Google Sans, Inter, Geist, Manrope, Figtree y DM Sans, bajo SIL Open Font License. Licencias en [app/fonts](app/fonts). Son versiones estáticas (Regular y SemiBold) generadas a partir de las variables de Google Fonts.
+- libmpv y FFmpeg, bajo LGPL. Se enlazan como DLL reemplazable; detalles y código fuente en [recursos/native](recursos/native/LEEME.md).
+- Google Sans, Inter, Geist, Manrope, Figtree y DM Sans, bajo SIL Open Font License. Licencias en [recursos/fonts](recursos/fonts). Son versiones estáticas (Regular y SemiBold) generadas a partir de las variables de Google Fonts.

@@ -8,7 +8,7 @@
 mpv-winbuild borra sus versiones antiguas, así que hay una copia sin cambios en la versión `libmpv` de este repositorio:
 
 ```powershell
-gh release download libmpv --dir app/native
+gh release download libmpv --dir recursos/native
 ```
 
 El DLL no se guarda en git.

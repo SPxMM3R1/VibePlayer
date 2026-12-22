@@ -2,7 +2,7 @@ name: Compilar
 
 on:
   push:
-    branches: [main]
+    branches: [main, rust]
     tags: ["v*"]
     paths-ignore: ["**.md", "player/**"]
   pull_request:
@@ -28,19 +28,16 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.0.x
       - name: Descargar y verificar libmpv
         run: |
           gh release download libmpv --pattern $env:MPV_ARCHIVO --dir $env:RUNNER_TEMP
           if ($LASTEXITCODE) { exit 1 }
           $f = Join-Path $env:RUNNER_TEMP $env:MPV_ARCHIVO
           if ((Get-FileHash $f -Algorithm SHA256).Hash -ne $env:MPV_SHA256) { throw "La huella de libmpv no coincide" }
-          7z e $f "-oapp/native" libmpv-2.dll -y
+          7z e $f "-orecursos/native" libmpv-2.dll -y
           if ($LASTEXITCODE) { exit 1 }
       - name: Compilar
-        run: dotnet publish app -c Release -o publicado
+        run: ./empaquetar.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: VibePlayer-windows-x64

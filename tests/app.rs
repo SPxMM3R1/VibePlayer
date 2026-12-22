@@ -1,0 +1,154 @@
+//! Prueba completa con videos generados. Necesita Windows, ffmpeg y libmpv-2.dll en recursos/native.
+//!   $env:VIBEPLAYER_PRUEBAS = "1"; cargo test --release
+//! La ventana se abre fuera de la pantalla y no toma el foco. Con VIBEPLAYER_CAPTURAS=carpeta, además
+//! se muestra unos segundos y guarda imágenes.
+use std::{cell::Cell, path::{Path, PathBuf}, process::Command};
+use vibeplayer::{app::{self, Act, Mouse, Options}, player::Notice, settings::{Settings, FONTS}, win};
+use windows::{Win32::{Foundation::*, Graphics::Gdi::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
+
+thread_local!(static BAD: Cell<u32> = const { Cell::new(0) });
+fn ok(name: &str, v: bool, note: impl std::fmt::Display) {
+    if !v { BAD.set(BAD.get() + 1) }
+    println!("{} {name}  [{note}]", if v { "ok   " } else { "FALLA" });
+}
+fn key(k: VIRTUAL_KEY, ctrl: bool) { app::with(|a| { let h = a.config.as_ref().map_or(a.main.h, |c| c.w.h); a.shortcut(h.0 as isize, k.0, ctrl) }); app::pump(350) }
+fn wait(ms: u64, f: impl Fn(&mut app::App) -> bool) -> bool { for _ in 0..ms / 20 { if app::with(&f) { return true } app::pump(20) } false }
+fn click(over: bool, a: Act) -> bool {
+    let at = app::with(|p| { let w = if over { &p.over } else { &p.config.as_ref().unwrap().w }; w.hits.iter().find(|h| h.1 == a).map(|h| (w.h.0 as isize, h.0.x + h.0.w / 2.0, h.0.y + h.0.h / 2.0)) });
+    let Some((h, x, y)) = at else { return false };
+    app::with(|p| { p.mouse(h, Mouse::Move, x as i32, y as i32); p.mouse(h, Mouse::Down, x as i32, y as i32); p.mouse(h, Mouse::Up, x as i32, y as i32) });
+    app::pump(300);
+    true
+}
+fn shot(h: HWND, file: &Path) {
+    let r = win::window_rect(h);
+    let (w, hh) = (r.right - r.left, r.bottom - r.top);
+    unsafe {
+        let s = GetDC(None);
+        let d = CreateCompatibleDC(s);
+        let b = CreateCompatibleBitmap(s, w, hh);
+        SelectObject(d, b);
+        let _ = BitBlt(d, 0, 0, w, hh, s, r.left, r.top, SRCCOPY);
+        let mut i = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: -hh, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut px = vec![0u8; (w * hh * 4) as usize];
+        GetDIBits(d, b, 0, hh as u32, Some(px.as_mut_ptr() as _), &mut i, DIB_RGB_COLORS);
+        let mut f = b"BM".to_vec();
+        f.extend((54 + px.len() as u32).to_le_bytes()); f.extend([0; 4]); f.extend(54u32.to_le_bytes());
+        f.extend(std::slice::from_raw_parts(&i.bmiHeader as *const _ as *const u8, 40)); f.extend(px);
+        let _ = std::fs::write(file, f);
+        let _ = DeleteDC(d); ReleaseDC(None, s);
+    }
+}
+
+fn main() {
+    if std::env::var_os("VIBEPLAYER_PRUEBAS").is_none() { println!("Prueba omitida: define VIBEPLAYER_PRUEBAS=1 para ejecutarla."); return }
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("vibeplayer");
+    let _ = std::fs::remove_dir_all(&d);
+    let (v, base, data, shots) = (d.join("v"), d.join("base"), d.join("data"), d.join("shots"));
+    for p in [&v, &base.join("fonts"), &base.join("shaders"), &data, &shots] { std::fs::create_dir_all(p).unwrap() }
+    for (from, to) in [("fonts", "fonts"), ("shaders", "shaders")] { for f in std::fs::read_dir(root.join("recursos").join(from)).unwrap().flatten() { std::fs::copy(f.path(), base.join(to).join(f.file_name())).unwrap(); } }
+    std::fs::hard_link(root.join("recursos/native/libmpv-2.dll"), base.join("libmpv-2.dll")).expect("falta recursos/native/libmpv-2.dll");
+    let jobs: Vec<_> = (1..=2).map(|n| Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=40", "-f", "lavfi", "-i", "sine=d=40", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+        .arg(v.join(format!("Prueba {n}.mp4"))).spawn().expect("falta ffmpeg")).collect();
+    for mut j in jobs { assert!(j.wait().unwrap().success()) }
+    std::fs::write(v.join("Prueba 1.srt"), "1\n00:00:00,000 --> 00:00:39,000\nSubtítulo de prueba: ñ á é\n").unwrap();
+    std::fs::write(d.join("malo.mp4"), "no es un video").unwrap();
+    std::env::set_var("VIBEPLAYER_DATA", &data);
+    std::env::set_var("VIBEPLAYER_BASE", &base);
+    // Formato de la versión 0.0.1, con BOM.
+    std::fs::write(data.join("settings.json"), format!("\u{feff}{{\"Volume\":0,\"SubDelay\":0,\"CaptureFolder\":{:?}}}", shots.to_string_lossy())).unwrap();
+
+    let t0 = std::time::Instant::now();
+    app::start(vec![v.join("Prueba 1.mp4").to_string_lossy().into()], Options { activate: false, at: Some((-20000, 0)) }).unwrap();
+    println!("ventana en {} ms", t0.elapsed().as_millis());
+    ok("abre y avanza", wait(15000, |a| a.player.loaded && a.player.time > 0.2), format!("{} ms", t0.elapsed().as_millis()));
+    let time = || app::with(|a| a.player.time);
+    macro_rules! is { ($f:expr) => { app::with(|a: &mut app::App| { let f: fn(&mut app::App) -> bool = $f; f(a) }) } }
+    let prop = |n: &str| app::with(|a| a.player.mpv.as_ref().unwrap().get(n)).unwrap_or_default();
+
+    let t = time(); key(VK_RIGHT, false); ok("derecha", time() - t > 8.0, time() - t);
+    let t = time(); key(VK_LEFT, false); ok("izquierda", time() - t < -7.0, time() - t);
+    key(VK_SPACE, false); ok("pausa", is!(|a| a.player.paused), "");
+    let t = time(); key(VK_OEM_PERIOD, false); ok("fotograma", time() > t && time() - t < 0.1, time() - t);
+    key(VK_SPACE, false); ok("sigue", is!(|a| !a.player.paused), "");
+    key(VK_UP, false); ok("volumen +5", is!(|a| a.player.volume == 5.0), "");
+    ok("aviso de volumen", is!(|a| a.osd == Some(Notice::Text("Volumen 5 %".into()))), "");
+    key(VK_M, false); ok("silencio", is!(|a| a.player.muted), ""); key(VK_M, false);
+    key(VK_DOWN, false); ok("volumen -5", is!(|a| a.player.volume == 0.0), "");
+    key(VK_V, false); ok("subtítulos no", is!(|a| !a.player.subs), ""); key(VK_V, false); ok("subtítulos sí", is!(|a| a.player.subs), "");
+    key(VK_R, false); ok("rotar", prop("video-rotate") == "90", prop("video-rotate"));
+    key(VK_C, false); app::pump(400); ok("captura", std::fs::read_dir(&shots).unwrap().count() == 1, "");
+    ok("lista = carpeta", is!(|a| a.player.items.len() == 2), "");
+    key(VK_NEXT, false); ok("siguiente", wait(3000, |a| a.player.index == Some(1) && a.player.loaded && a.player.time > 0.0), "");
+    ok("la rotación se reinicia", prop("video-rotate") == "0", "");
+    key(VK_PRIOR, false); ok("anterior", wait(3000, |a| a.player.index == Some(0) && a.player.time > 0.0), "");
+    app::with(|a| { a.player.settings.auto_next = true; a.player.seek_to(39.3, false) });
+    ok("pasa solo al siguiente", wait(4000, |a| a.player.index == Some(1)), "");
+    app::pump(500); app::with(|a| { a.player.settings.auto_next = false; a.player.seek_to(39.3, false) });
+    ok("fin sin avanzar", wait(4000, |a| a.player.ended && a.player.index == Some(1)), "");
+    key(VK_SPACE, false); ok("repite tras el fin", wait(2000, |a| !a.player.ended && a.player.time < 3.0), time());
+
+    app::with(|a| a.show_panel()); app::pump(50);
+    ok("clic en pausa", click(true, Act::Play) && is!(|a| a.player.paused), ""); click(true, Act::Play);
+    ok("clic en la línea de tiempo", click(true, Act::Seek) && wait(1500, |a| (a.player.time - 20.0).abs() < 3.0), time());
+    ok("panel de mejoras", click(true, Act::Boosts) && click(true, Act::Boost(1)) && prop("glsl-shaders").contains("detalle"), "");
+    for i in [0, 2, 3] { click(true, Act::Boost(i)); }
+    ok("todas las mejoras", prop("interpolation") == "yes" && prop("af").contains("dynaudnorm") && prop("gamma").starts_with('8'), format!("{} {} {}", prop("interpolation"), prop("af"), prop("gamma")));
+    for i in 0..4 { click(true, Act::Boost(i)); }
+    ok("mejoras apagadas", prop("interpolation") == "no" && prop("glsl-shaders").is_empty() && prop("gamma").starts_with('0') && prop("af").is_empty(), "");
+    click(true, Act::Boosts);
+    ok("volumen con el ratón", click(true, Act::Sound) && click(true, Act::Volume) && is!(|a| a.player.volume == 50.0), app::with(|a| a.player.volume));
+    app::with(|a| a.player.set_volume(0.0)); click(true, Act::Sound);
+    ok("información", click(true, Act::Info) && is!(|a| a.info.as_ref().is_some_and(|i| i.len() == 4)), app::with(|a| a.info.clone().unwrap_or_default().join(" | "))); click(true, Act::Info);
+    // El cursor sale del panel: sobre él, los controles no se ocultan.
+    app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 200) });
+    ok("el panel se oculta", wait(4000, |a| !a.panel), "");
+
+    key(VK_APPS, false);
+    ok("menú", is!(|a| a.popups.len() == 1), app::with(|a| a.popups[0].items.iter().map(|i| format!("{}{}", i.label, if i.on { "" } else { "-" })).collect::<Vec<_>>().join("/")));
+    for _ in 0..5 { key(VK_DOWN, false) } key(VK_RIGHT, false);
+    ok("submenú con el teclado", is!(|a| a.popups.len() == 2), "");
+    key(VK_ESCAPE, false); key(VK_ESCAPE, false); ok("menú cerrado", is!(|a| a.popups.is_empty()), "");
+    key(VK_L, false); ok("lista abre", is!(|a| a.list.is_some()), ""); key(VK_L, false); ok("lista cierra", is!(|a| a.list.is_none()), "");
+
+    key(VK_S, true); ok("configuración abre", is!(|a| a.config.is_some()), "");
+    ok("casilla", click(false, Act::Row(1, 1)) && is!(|a| a.player.settings.auto_next), "");
+    click(false, Act::Row(0, 1)); ok("desplegable de fuentes", is!(|a| a.popups.len() == 1 && a.popups[0].items.len() == FONTS.len()), "");
+    for _ in 0..3 { key(VK_DOWN, false) } key(VK_RETURN, false);
+    ok("cambia la fuente", is!(|a| a.player.settings.ui_font == FONTS[2]), app::with(|a| a.player.settings.ui_font.clone()));
+    click(false, Act::Tab(3)); click(false, Act::Row(0, 3)); for _ in 0..3 { key(VK_DOWN, false) } key(VK_RETURN, false);
+    ok("color de subtítulos", prop("sub-color").to_uppercase().contains("8FE3FF"), prop("sub-color"));
+    click(false, Act::Cancel);
+    ok("cancelar deshace", is!(|a| a.config.is_none() && a.player.settings.ui_font == FONTS[0] && !a.player.settings.auto_next) && !prop("sub-color").to_uppercase().contains("8FE3FF"), prop("sub-color"));
+    key(VK_S, true); click(false, Act::Row(1, 2)); click(false, Act::Accept);
+    ok("aceptar guarda", Settings::load().resume, ""); app::with(|a| a.edit(|s| s.resume = false));
+
+    let size = || app::with(|a| win::client(a.over.h));
+    let (full, _) = app::with(|a| win::monitor(a.main.h));
+    let old = size();
+    app::with(|a| a.fullscreen()); app::pump(300); ok("pantalla completa", size() == (full.right - full.left, full.bottom - full.top), format!("{:?}", size()));
+    app::with(|a| a.fullscreen()); app::pump(300); ok("vuelve al tamaño", size() == old, format!("{:?}", size()));
+    app::with(|a| a.maximize()); app::pump(500);
+    let work = app::with(|a| win::monitor(a.main.h).1); ok("maximizar respeta la barra de tareas", size().1 + 28 <= work.bottom - work.top && size().0 == work.right - work.left, format!("{:?}", size()));
+    app::with(|a| a.maximize()); app::pump(500); ok("restaurar", size() == old, format!("{:?}", size()));
+
+    if let Some(out) = std::env::var_os("VIBEPLAYER_CAPTURAS").map(PathBuf::from) {
+        let main = app::with(|a| a.main.h);
+        let go = |y| unsafe { let _ = SetWindowPos(main, HWND_TOPMOST, 200, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); };
+        app::with(|a| { a.player.go(0); }); go(150); app::pump(900);
+        app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 100); a.act(Act::Boosts); a.act(Act::Info) }); app::pump(500); shot(main, &out.join("r2.bmp"));
+        app::with(|a| { a.act(Act::Boosts); a.act(Act::Info); a.menu(Some((330.0, 20.0))) }); app::pump(500); shot(main, &out.join("r4.bmp")); app::with(|a| a.close_popups(0));
+        app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 200) }); ok("panel oculto a la vista", wait(4000, |a| !a.panel), ""); app::pump(200); shot(main, &out.join("r3.bmp"));
+        key(VK_S, true); app::pump(400); let c = app::with(|a| a.config.as_ref().unwrap().w.h); shot(c, &out.join("r5.bmp")); click(false, Act::Cancel);
+        key(VK_L, false); app::pump(300); let l = app::with(|a| a.list.as_ref().unwrap().w.h);
+        unsafe { let _ = SetWindowPos(l, HWND_TOP, 300, 170, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); } app::pump(300); shot(main, &out.join("r6.bmp")); key(VK_L, false);
+        app::with(|a| a.act(Act::Stop)); app::pump(500); shot(main, &out.join("r1.bmp")); go(-20000);
+    }
+    app::with(|a| a.player.open(vec![d.join("malo.mp4").to_string_lossy().into()]));
+    ok("archivo inválido", wait(3000, |a| !a.player.loaded && matches!(a.osd, Some(Notice::Text(_)))), app::with(|a| format!("{:?}", a.osd)));
+    app::with(|a| a.quit());
+    ok("guarda al salir", data.join("settings.json").exists(), "");
+    println!("fallos: {}", BAD.get());
+    std::process::exit(BAD.get().min(1) as i32);
+}
