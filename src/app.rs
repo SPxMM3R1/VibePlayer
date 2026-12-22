@@ -2,12 +2,12 @@
 //!
 //! Los mensajes de Windows se convierten en eventos y pasan por una cola: así el estado nunca se toca
 //! dos veces a la vez, aunque Windows llame a la ventana mientras se está atendiendo otro evento.
-use crate::{gfx::*, mpv::{Mpv, Msg}, player::{self, Notice, Player}, settings::{self, Settings}, win::{self, Ask, Backdrop}};
+use crate::{gfx::*, mpv::{Mpv, Msg}, player::{self, Notice, Player}, settings::{self, Settings}, update::{self, Status}, win::{self, Ask, Backdrop}};
 use std::{cell::{Cell, RefCell}, collections::VecDeque, sync::Mutex};
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::{Com::{CoInitializeEx, COINIT_APARTMENTTHREADED}, LibraryLoader::GetModuleHandleW};
+use windows::Win32::System::{Com::{CoInitializeEx, COINIT_APARTMENTTHREADED}, LibraryLoader::GetModuleHandleW, Threading::*};
 use windows::Win32::UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*};
 
 const TITLE: f32 = 28.0;
@@ -37,7 +37,7 @@ pub enum Mouse { Move, Down, Up, Double, Right }
 
 pub enum Ev {
     Key(isize, u16), Mouse(isize, Mouse, i32, i32), Wheel(isize, f32), Leave(isize), Timer(usize), Layout, Resized(isize), Paint(isize),
-    Drop(isize, Vec<String>), Engine(std::result::Result<Mpv, String>), Mpv(Msg), Asked(Ask, Vec<String>), Close(isize), Inactive, Scale(isize, f32),
+    Drop(isize, Vec<String>), Engine(std::result::Result<Mpv, String>), Mpv(Msg), Asked(Ask, Vec<String>), Close(isize), Inactive, Scale(isize, f32), Update(Status),
 }
 
 thread_local! {
@@ -49,6 +49,8 @@ thread_local! {
     static OVERLAY: Cell<isize> = const { Cell::new(0) };
     static LIST: Cell<isize> = const { Cell::new(0) };
     static CONFIG: Cell<isize> = const { Cell::new(0) };
+    /// Ancho de los botones de la barra de título; lo demás sirve para mover la ventana.
+    static BUTTONS: Cell<f32> = const { Cell::new(126.0) };
     static FULL: Cell<bool> = const { Cell::new(false) };
     static CURSOR: Cell<Option<PCWSTR>> = const { Cell::new(Some(IDC_ARROW)) };
 }
@@ -103,7 +105,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     (true, ..) => HTLEFT, (_, true, ..) => HTRIGHT, (_, _, true, _) => HTTOP, (.., true) => HTBOTTOM, _ => HTCLIENT };
                 if hit != HTCLIENT { return LRESULT(hit as _) }
             }
-            let (head, buttons) = if main { (if FULL.get() { 0.0 } else { TITLE }, 126.0) } else if list { (34.0, 80.0) } else if config { (36.0, 46.0) } else { (0.0, 0.0) };
+            let (head, buttons) = if main { (if FULL.get() { 0.0 } else { TITLE }, BUTTONS.get()) } else if list { (34.0, 80.0) } else if config { (36.0, 46.0) } else { (0.0, 0.0) };
             return LRESULT(if y < head && x < ww - buttons { HTCAPTION } else { HTCLIENT } as _);
         }
         WM_GETMINMAXINFO if main || list => {
@@ -158,7 +160,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 /// Lo que hace una zona sensible al ratón.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
-    Nothing, Min, Max, Close,
+    Nothing, Min, Max, Close, Update,
     Play, Stop, Prev, Next, Frame, List, Boosts, Loop, Sound, Info, Shot, Subs, Mute, Seek, Volume, Boost(usize),
     ListAdd, ListClose, ListRow(usize),
     Tab(usize), Row(usize, usize), Slide(usize, usize), Zero(usize, usize), Accept, Cancel,
@@ -207,7 +209,7 @@ impl Popup {
 // ---------------------------------------------------------------- configuración
 
 type Get<T> = fn(&mut Settings) -> &mut T;
-enum Row { Head(&'static str), Check(&'static str, Get<bool>), Pick(&'static str, Vec<&'static str>, Get<String>), Delay(Get<i32>), Folder }
+enum Row { Head(&'static str), Check(&'static str, Get<bool>), Pick(&'static str, Vec<&'static str>, Get<String>), Delay(Get<i32>), Folder, Update }
 
 fn page(tab: usize) -> [Vec<Row>; 2] {
     use Row::*;
@@ -216,7 +218,8 @@ fn page(tab: usize) -> [Vec<Row>; 2] {
                 Check("Siempre visible", |s| &mut s.on_top), Check("Iniciar la aplicación en pantalla completa", |s| &mut s.app_fullscreen), Head("Capturar fotograma"), Folder],
             vec![Head("Reproducir"), Check("Pasar solo al siguiente video", |s| &mut s.auto_next), Check("Reanudar donde quedó", |s| &mut s.resume),
                 Check("Iniciar la reproducción en pantalla completa", |s| &mut s.play_fullscreen), Check("Búsqueda exacta (más lenta)", |s| &mut s.exact_seek),
-                Pick("Paso para adelantar:", vec!["5 s", "10 s", "30 s"], |s| &mut s.step)]],
+                Pick("Paso para adelantar:", vec!["5 s", "10 s", "30 s"], |s| &mut s.step),
+                Head("Actualizaciones"), Check("Actualizar al cerrar la aplicación", |s| &mut s.auto_update), Update]],
         1 => [vec![Head("Aceleración de hardware"), Check("Decodificar con la tarjeta gráfica", |s| &mut s.hardware), Head("Desentrelazar"), Pick("Modo:", vec!["Auto", "Desactivar"], |s| &mut s.deinterlace)],
             vec![Head("Proyección"), Pick("Formato de imagen:", vec!["Original", "16:9", "4:3", "2.35:1"], |s| &mut s.aspect), Head("HDR"), Check("Llevar videos normales a HDR", |s| &mut s.auto_hdr)]],
         2 => [vec![Head("Configuración general"), Pick("Altavoces:", vec!["Automático", "Estéreo", "5.1", "7.1"], |s| &mut s.channels), Check("Enviar audio original por HDMI o S/PDIF", |s| &mut s.bitstream)],
@@ -265,6 +268,8 @@ pub struct App {
     before: WINDOWPLACEMENT,
     opts: Options,
     placed: RECT,
+    pub update: Status,
+    restart: bool,
 }
 
 /// Cómo abrir la ventana. Las pruebas la abren sin tomar el foco.
@@ -289,6 +294,13 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         let inst: HINSTANCE = GetModuleHandleW(None).map_err(e)?.into();
         RegisterClassExW(&WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, style: CS_DBLCLKS, lpfnWndProc: Some(wndproc), hInstance: inst,
             hIcon: win::app_icon(GetSystemMetrics(SM_CXICON)), hIconSm: win::app_icon(GetSystemMetrics(SM_CXSMICON)), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: CLASS, ..Default::default() });
+        // El instalador espera a que se suelte este aviso; y la app, a que termine una instalación en curso.
+        let _ = CreateMutexW(None, false, w!("VibePlayer.EnUso"));
+        for _ in 0..150 {
+            let Ok(m) = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, w!("VibePlayer.Instalando")) else { break };
+            let _ = CloseHandle(m);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
         let mut settings = Settings::load();
         settings.volume = settings.volume.clamp(0.0, 100.0);
         let gfx = Gfx::new(&settings.ui_font).map_err(e)?;
@@ -315,7 +327,7 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         let mut player = Player::new(settings);
         if !files.is_empty() { player.open(files) }
         let app = App { gfx, player, main: Win::new(main), over: Win::new(over), stage, glass, list: None, config: None, popups: vec![], panel: true, open: Open::None, info: None, osd: None,
-            tip: None, tip_on: false, down: None, before: Default::default(), opts, placed: Default::default() };
+            tip: None, tip_on: false, down: None, before: Default::default(), opts, placed: Default::default(), update: Status::Idle, restart: false };
         APP.with(|c| *c.borrow_mut() = Some(app));
         send(Ev::Layout);
         let _ = ShowWindow(main, if opts.activate { SW_SHOW } else { SW_SHOWNOACTIVATE });
@@ -328,6 +340,7 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         let (target, wid) = (id(main), id(stage));
         let post = move |ev: Ev| { FROM_ENGINE.lock().unwrap().push_back(ev); let _ = PostMessageW(hwnd(target), WM_ENGINE, WPARAM(0), LPARAM(0)); };
         std::thread::spawn(move || post(Ev::Engine(player::start_engine(wid, volume, move |m| post(Ev::Mpv(m))))));
+        with(|a| if a.player.settings.auto_update { a.check_update(false) });
     }
     Ok(())
 }
@@ -390,6 +403,7 @@ impl App {
                 self.sync()
             },
             Ev::Inactive => self.close_popups(0),
+            Ev::Update(s) => { self.update = s; self.main.dirty = true; if let Some(c) = &mut self.config { c.w.dirty = true } }
             Ev::Close(h) => {
                 if self.config.as_ref().is_some_and(|c| id(c.w.h) == h) { self.close_config(false) }
                 else if self.list.as_ref().is_some_and(|l| id(l.w.h) == h) { self.toggle_list() }
@@ -516,6 +530,7 @@ impl App {
             Act::Boost(i) => { let v = BOOSTS[i].1(&mut p.settings); *v = !*v; p.apply(); p.settings.save();
                 if BOOSTS[i].0.starts_with("HDR") && p.settings.auto_hdr && p.loaded && !p.hdr_output() { p.notice = Some(Notice::Text("Activa HDR en Windows para notarlo".into())) }
             }
+            Act::Update => self.update_click(),
             Act::Min => unsafe { let _ = ShowWindow(self.main.h, SW_MINIMIZE); }, Act::Max => self.maximize(), Act::Close => self.quit(),
             Act::ListAdd => self.ask(Ask::Add), Act::ListClose => self.toggle_list(),
             Act::ListRow(i) => if let Some(l) = &mut self.list { l.sel = Some(i); l.w.dirty = true },
@@ -584,6 +599,34 @@ impl App {
         self.show_panel();
     }
 
+    pub fn main_dirty(&mut self) { self.main.dirty = true }
+    fn check_update(&mut self, manual: bool) {
+        self.update = Status::Checking;
+        let target = id(self.main.h);
+        std::thread::spawn(move || {
+            // Primero la reproducción; después, la red.
+            if !manual { std::thread::sleep(std::time::Duration::from_secs(5)) }
+            let s = update::check(manual);
+            FROM_ENGINE.lock().unwrap().push_back(Ev::Update(s));
+            unsafe { let _ = PostMessageW(hwnd(target), WM_ENGINE, WPARAM(0), LPARAM(0)); }
+        });
+    }
+    fn update_click(&mut self) {
+        match self.update {
+            Status::Ready(..) => { self.restart = true; self.quit() }
+            Status::Available(_) => unsafe { ShellExecuteW(self.main.h, w!("open"), &HSTRING::from(update::PAGE), None, None, SW_SHOWNORMAL); },
+            Status::Checking => {}
+            _ => { self.check_update(true); if let Some(c) = &mut self.config { c.w.dirty = true } }
+        }
+    }
+    fn update_text(&self) -> String {
+        let v = update::version();
+        match &self.update {
+            Status::Idle => format!("Versión {v} · Buscar ahora"), Status::Checking => format!("Versión {v} · Buscando…"), Status::Latest => format!("Versión {v} · Estás al día"),
+            Status::Failed => format!("Versión {v} · No se pudo comprobar. Reintentar"), Status::Ready(n, _) => format!("Reiniciar y actualizar a {n}"), Status::Available(n) => format!("Descargar la versión {n}"),
+        }
+    }
+
     pub fn quit(&mut self) {
         self.close_popups(0);
         if self.config.is_some() { self.close_config(false) }
@@ -592,6 +635,7 @@ impl App {
             for g in &self.glass { let _ = ShowWindow(g.0, SW_HIDE); }
             let _ = ShowWindow(self.main.h, SW_HIDE);
             self.player.close();
+            if let Status::Ready(_, f) = &self.update { if self.restart || self.player.settings.auto_update { update::install(f, self.restart); } }
             PostQuitMessage(0);
         }
     }
@@ -856,6 +900,7 @@ impl App {
         match &page(c.tab)[col][i] {
             Row::Check(_, get) => self.edit(|s| { let v = get(s); *v = !*v }),
             Row::Folder => self.ask(Ask::Folder),
+            Row::Update => self.update_click(),
             Row::Pick(_, options, get) => {
                 let Some((a, _)) = c.w.hits.iter().find(|h| h.1 == Act::Row(col, i)).copied() else { return };
                 let (wr, k) = (win::window_rect(c.w.h), c.w.scale);
@@ -900,8 +945,8 @@ impl App {
         if let Some(mut l) = self.list.take_if(|l| l.w.dirty) { let (scroll, sel) = (l.scroll, l.sel); ok &= l.w.paint(&self.gfx, |g, w, h, o| self.draw_list(g, w, h, o, scroll, sel)); self.list = Some(l) }
         if let Some(mut c) = self.config.take_if(|c| c.w.dirty) {
             let mut s = self.player.settings.clone();
-            let (tab, focus) = (c.tab, c.focus);
-            ok &= c.w.paint(&self.gfx, |g, w, h, o| draw_config(g, w, h, o, tab, focus, &mut s));
+            let (tab, focus, update) = (c.tab, c.focus, self.update_text());
+            ok &= c.w.paint(&self.gfx, |g, w, h, o| draw_config(g, w, h, o, tab, focus, &mut s, &update));
             self.config = Some(c);
         }
         for i in 0..self.popups.len() {
@@ -927,8 +972,17 @@ impl App {
     fn draw_title(&self, g: &Gfx, w: f32, hover: Option<Act>) -> Vec<(R, Act)> {
         if FULL.get() { return vec![] }
         g.icon(LOGO, r(11.0, 7.5, 13.0, 13.0), 24.0, Paint::Fill, ACCENT);
-        g.text(self.player.name().as_deref().unwrap_or("VibePlayer"), r(31.0, 0.0, w - 31.0 - 138.0, TITLE), 12.0, false, Align::Left, SOFT);
+        let news = match &self.update { Status::Ready(v, _) => format!("Actualizar a {v}"), Status::Available(v) => format!("Descargar {v}"), _ => String::new() };
+        let extra = if news.is_empty() { 0.0 } else { g.text_width(&news, 11.0, true) + 24.0 };
+        BUTTONS.set(126.0 + extra);
+        g.text(self.player.name().as_deref().unwrap_or("VibePlayer"), r(31.0, 0.0, w - 31.0 - 138.0 - extra, TITLE), 12.0, false, Align::Left, SOFT);
         let mut hits = vec![];
+        if extra > 0.0 {
+            let b = r(w - 126.0 - extra, 0.0, extra, TITLE);
+            if hover == Some(Act::Update) { g.rect(b, 0x22FFFFFF) }
+            g.text(&news, b, 11.0, true, Align::Center, HEAD);
+            hits.push((b, Act::Update));
+        }
         for (i, (d, a)) in [("M4 11H18", Act::Min), ("M4 4H18V18H4Z", Act::Max), (CROSS, Act::Close)].into_iter().enumerate() {
             let b = r(w - 126.0 + 42.0 * i as f32, 0.0, 42.0, TITLE);
             if hover == Some(a) { g.rect(b, if a == Act::Close { 0xCCE5265B } else { 0x22FFFFFF }) }
@@ -1109,7 +1163,7 @@ fn draw_popup(g: &Gfx, w: f32, h: f32, p: &Popup, rows: Vec<R>) -> Vec<(R, Act)>
     vec![]
 }
 
-fn draw_config(g: &Gfx, w: f32, h: f32, hover: Option<Act>, tab: usize, focus: Option<Act>, s: &mut Settings) -> Vec<(R, Act)> {
+fn draw_config(g: &Gfx, w: f32, h: f32, hover: Option<Act>, tab: usize, focus: Option<Act>, s: &mut Settings, update: &str) -> Vec<(R, Act)> {
     let mut hits = vec![];
     let ring = |a: R, act: Act| if focus == Some(act) { g.frame(a, 1.0, ACCENT) };
     g.text("Configuración", r(14.0, 0.0, 300.0, 36.0), 13.0, false, Align::Left, 0xFFA5B1BA);
@@ -1156,6 +1210,7 @@ fn draw_config(g: &Gfx, w: f32, h: f32, hover: Option<Act>, tab: usize, focus: O
                     hits.push((z, Act::Zero(c, i)));
                     y += 80.0;
                 }
+                Row::Update => { let a = r(x + 10.0, y + 2.0, cw - 20.0, 32.0); flat(g, a, update, on); ring(a, act); hits.push((a, act)); y += 40.0 }
                 Row::Folder => { let a = r(x + 10.0, y, cw - 20.0, 32.0); flat(g, a, &s.capture_folder, on); ring(a, act); hits.push((a, act)); y += 40.0 }
             }
         }

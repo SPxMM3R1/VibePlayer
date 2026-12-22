@@ -33,6 +33,7 @@ pub struct Settings {
     pub light: bool,
     pub audio_boost: bool,
     pub auto_hdr: bool,
+    pub auto_update: bool,
     pub volume: f64,
 }
 
@@ -44,7 +45,7 @@ impl Default for Settings {
             exact_seek: false, step: s("10 s"), capture_folder: crate::win::pictures(), hardware: true, deinterlace: s("Auto"),
             aspect: s("Original"), channels: s("Automático"), bitstream: false, audio_delay: 0, sub_font: s("Agency FB"),
             sub_size: s("Normal"), sub_color: s("Amarillo"), sub_codepage: s("Automática"), sub_auto: true, sub_delay: 0,
-            smooth: false, detail: false, light: false, audio_boost: false, auto_hdr: false, volume: 70.0,
+            smooth: false, detail: false, light: false, audio_boost: false, auto_hdr: false, auto_update: true, volume: 70.0,
         }
     }
 }

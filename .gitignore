@@ -1,5 +1,6 @@
 target/
 publicado/
+VibePlayer-instalador.exe
 bin/
 obj/
 recursos/native/*.dll

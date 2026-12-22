@@ -7,13 +7,20 @@ Reproductor de video minimalista para Windows, hecho con Rust y [libmpv](https:/
 - Video HDR directo y, si quieres, videos normales llevados a HDR en monitores compatibles.
 - Decodificación por hardware, subtítulos, capítulos, capturas y lista de reproducción.
 
-## Requisitos
+## Instalar
 
-Windows 10 u 11 de 64 bits. No hay que instalar nada más.
+1. Descarga [VibePlayer-instalador.exe](https://github.com/SPxMM3R1/VibePlayer/releases/latest/download/VibePlayer-instalador.exe).
+2. Ábrelo y sigue los pasos. No pide permisos de administrador ni instala nada más.
+
+Funciona en Windows 10 (1809 o posterior) y 11 de 64 bits. El instalador no está firmado, así que Windows puede mostrar un aviso de SmartScreen la primera vez.
+
+## Actualizaciones
+
+VibePlayer consulta las versiones de este repositorio como máximo cada 12 horas. Si hay una nueva, la descarga, comprueba su huella SHA-256 y la instala al cerrar la aplicación, sin interrumpir el video. También puedes instalarla al momento desde la barra de título. Se desactiva en Configuración → General. La consulta no envía datos personales ni de tus archivos.
 
 ## Compilar
 
-GitHub Actions compila cada cambio: el resultado queda en la pestaña **Actions**, como `VibePlayer-windows-x64`. Una etiqueta `v*` crea además una versión descargable.
+GitHub Actions compila cada cambio en `main` y prueba el instalador en un Windows limpio; el resultado queda en la pestaña **Actions**. Para publicar una versión, cambia `version` en `Cargo.toml` y sube una etiqueta con el mismo número, por ejemplo `v0.0.5`: las copias instaladas la recibirán solas.
 
 En tu equipo, con [Rust](https://rustup.rs), copia `libmpv-2.dll` en `recursos/native` (ver [LEEME](recursos/native/LEEME.md)) y ejecuta:
 
@@ -21,7 +28,7 @@ En tu equipo, con [Rust](https://rustup.rs), copia `libmpv-2.dll` en `recursos/n
 .\empaquetar.ps1
 ```
 
-El programa queda en `publicado`. Con las herramientas GNU de Rust el `.exe` no lleva icono; con las de Microsoft, sí.
+El programa queda en `publicado`, y `instalador.iss` crea el instalador con Inno Setup 6. Con las herramientas GNU de Rust el `.exe` no lleva icono; con las de Microsoft, sí.
 
 La prueba completa usa videos generados con ffmpeg y abre la ventana fuera de la pantalla:
 

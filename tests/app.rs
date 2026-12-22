@@ -59,7 +59,7 @@ fn main() {
     std::env::set_var("VIBEPLAYER_DATA", &data);
     std::env::set_var("VIBEPLAYER_BASE", &base);
     // Formato de la versión 0.0.1, con BOM.
-    std::fs::write(data.join("settings.json"), format!("\u{feff}{{\"Volume\":0,\"SubDelay\":0,\"CaptureFolder\":{:?}}}", shots.to_string_lossy())).unwrap();
+    std::fs::write(data.join("settings.json"), format!("\u{feff}{{\"Volume\":0,\"AutoUpdate\":false,\"CaptureFolder\":{:?}}}", shots.to_string_lossy())).unwrap();
 
     let t0 = std::time::Instant::now();
     app::start(vec![v.join("Prueba 1.mp4").to_string_lossy().into()], Options { activate: false, at: Some((-20000, 0)) }).unwrap();
@@ -153,7 +153,7 @@ fn main() {
         key(VK_S, true); app::pump(400); let c = app::with(|a| a.config.as_ref().unwrap().w.h); shot(c, &out.join("r5.bmp")); click(false, Act::Cancel);
         key(VK_L, false); app::pump(300); let l = app::with(|a| a.list.as_ref().unwrap().w.h);
         unsafe { let _ = SetWindowPos(l, HWND_TOP, 300, 170, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); } app::pump(300); shot(main, &out.join("r6.bmp")); key(VK_L, false);
-        app::with(|a| a.act(Act::Stop)); app::pump(500); shot(main, &out.join("r1.bmp")); go(-20000);
+        app::with(|a| { a.update = vibeplayer::update::Status::Available("9.9.9".into()); a.act(Act::Stop); a.main_dirty() }); app::pump(500); shot(main, &out.join("r1.bmp")); go(-20000);
     }
     app::with(|a| a.player.open(vec![d.join("malo.mp4").to_string_lossy().into()]));
     ok("archivo inválido", wait(3000, |a| !a.player.loaded && matches!(a.osd, Some(Notice::Text(_)))), app::with(|a| format!("{:?}", a.osd)));
