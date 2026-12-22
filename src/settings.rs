@@ -16,6 +16,9 @@ pub struct Settings {
     pub exact_seek: bool,
     pub step: String,
     pub capture_folder: String,
+    pub decoder: String,
+    /// Casilla de las versiones 0.0.1 a 0.0.4; solo se lee para conservar lo elegido.
+    #[serde(skip_serializing)]
     pub hardware: bool,
     pub deinterlace: String,
     pub aspect: String,
@@ -42,7 +45,7 @@ impl Default for Settings {
         let s = String::from;
         Settings {
             ui_font: s(FONTS[0]), on_top: false, app_fullscreen: false, auto_next: false, resume: false, play_fullscreen: false,
-            exact_seek: false, step: s("10 s"), capture_folder: crate::win::pictures(), hardware: true, deinterlace: s("Auto"),
+            exact_seek: false, step: s("10 s"), capture_folder: crate::win::pictures(), decoder: s("Automático"), hardware: true, deinterlace: s("Auto"),
             aspect: s("Original"), channels: s("Automático"), bitstream: false, audio_delay: 0, sub_font: s("Agency FB"),
             sub_size: s("Normal"), sub_color: s("Amarillo"), sub_codepage: s("Automática"), sub_auto: true, sub_delay: 0,
             smooth: false, detail: false, light: false, audio_boost: false, auto_hdr: false, auto_update: true, volume: 70.0,
@@ -60,8 +63,10 @@ pub fn folder() -> PathBuf {
 
 impl Settings {
     pub fn load() -> Self {
-        std::fs::read_to_string(folder().join("settings.json")).ok()
-            .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()).unwrap_or_default()
+        let mut s: Settings = std::fs::read_to_string(folder().join("settings.json")).ok()
+            .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()).unwrap_or_default();
+        if !std::mem::replace(&mut s.hardware, true) { s.decoder = "Procesador".into() }
+        s
     }
     pub fn save(&self) {
         let dir = folder();
@@ -69,4 +74,17 @@ impl Settings {
         if let Ok(t) = serde_json::to_string_pretty(self) { let _ = std::fs::write(dir.join("settings.json"), t); }
     }
     pub fn step_seconds(&self) -> f64 { self.step.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(10.0) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn old_checkbox() {
+        let read = |t: &str| { let d = std::env::temp_dir().join(format!("vibeplayer-ajustes-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap(); std::fs::write(d.join("settings.json"), t).unwrap();
+            std::env::set_var("VIBEPLAYER_DATA", &d); let s = Settings::load(); let _ = std::fs::remove_dir_all(d); s };
+        assert_eq!(read(r#"{"Hardware":false}"#).decoder, "Procesador");
+        assert_eq!(read(r#"{"Hardware":true}"#).decoder, "Automático");
+        assert_eq!(read(r#"{"Decoder":"D3D11VA"}"#).decoder, "D3D11VA");
+    }
 }

@@ -220,7 +220,7 @@ fn page(tab: usize) -> [Vec<Row>; 2] {
                 Check("Iniciar la reproducción en pantalla completa", |s| &mut s.play_fullscreen), Check("Búsqueda exacta (más lenta)", |s| &mut s.exact_seek),
                 Pick("Paso para adelantar:", vec!["5 s", "10 s", "30 s"], |s| &mut s.step),
                 Head("Actualizaciones"), Check("Actualizar al cerrar la aplicación", |s| &mut s.auto_update), Update]],
-        1 => [vec![Head("Aceleración de hardware"), Check("Decodificar con la tarjeta gráfica", |s| &mut s.hardware), Head("Desentrelazar"), Pick("Modo:", vec!["Auto", "Desactivar"], |s| &mut s.deinterlace)],
+        1 => [vec![Head("Aceleración de hardware"), Pick("Decodificador:", player::DECODERS.iter().map(|d| d.0).collect(), |s| &mut s.decoder), Head("Desentrelazar"), Pick("Modo:", vec!["Auto", "Desactivar"], |s| &mut s.deinterlace)],
             vec![Head("Proyección"), Pick("Formato de imagen:", vec!["Original", "16:9", "4:3", "2.35:1"], |s| &mut s.aspect), Head("HDR"), Check("Llevar videos normales a HDR", |s| &mut s.auto_hdr)]],
         2 => [vec![Head("Configuración general"), Pick("Altavoces:", vec!["Automático", "Estéreo", "5.1", "7.1"], |s| &mut s.channels), Check("Enviar audio original por HDMI o S/PDIF", |s| &mut s.bitstream)],
             vec![Head("Sincronización de labios"), Delay(|s| &mut s.audio_delay)]],

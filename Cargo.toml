@@ -1,6 +1,6 @@
 [package]
 name = "vibeplayer"
-version = "0.0.4"
+version = "0.0.5"
 edition = "2021"
 description = "Reproductor de video minimalista para Windows"
 publish = false

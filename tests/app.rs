@@ -129,6 +129,21 @@ fn main() {
     ok("color de subtítulos", prop("sub-color").to_uppercase().contains("8FE3FF"), prop("sub-color"));
     click(false, Act::Cancel);
     ok("cancelar deshace", is!(|a| a.config.is_none() && a.player.settings.ui_font == FONTS[0] && !a.player.settings.auto_next) && !prop("sub-color").to_uppercase().contains("8FE3FF"), prop("sub-color"));
+    for (name, want, ctx) in [("D3D11VA", "d3d11va", "d3d11"), ("NVDEC (NVIDIA)", "nvdec", "winvk"), ("Vulkan Video", "vulkan", "winvk"), ("D3D12VA (copia)", "d3d12va-copy", "d3d11"),
+        ("DXVA2 (copia)", "dxva2-copy", "d3d11"), ("Procesador", "no", "d3d11"), ("Automático", "d3d11va", "d3d11")] {
+        // Con el video en marcha, desde el desplegable de Configuración.
+        key(VK_S, true); click(false, Act::Tab(1)); click(false, Act::Row(0, 1));
+        let at = app::with(|a| a.popups[0].items.iter().position(|i| i.label == name)).expect(name);
+        for _ in 0..=at { app::with(|a| { let h = a.config.as_ref().unwrap().w.h; a.shortcut(h.0 as isize, VK_DOWN.0, false) }) }
+        key(VK_RETURN, false); click(false, Act::Accept);
+        let get = |n: &str| prop(n);
+        let mut good = false;
+        for _ in 0..40 { app::pump(100); if get("hwdec-current") == want && get("current-gpu-context") == ctx { good = true; break } }
+        let t = time(); app::pump(700);
+        ok(&format!("decodificador {name}"), good && time() != t && is!(|a| a.player.loaded), format!("{} por {}", get("hwdec-current"), get("current-gpu-context")));
+    }
+    ok("recuerda el decodificador", { app::with(|a| { a.edit(|s| s.decoder = "Vulkan Video".into()); a.player.settings.save() }); Settings::load().decoder == "Vulkan Video" }, "");
+    app::with(|a| a.edit(|s| s.decoder = "Automático".into())); app::pump(500);
     key(VK_S, true); click(false, Act::Row(1, 2)); click(false, Act::Accept);
     ok("aceptar guarda", Settings::load().resume, ""); app::with(|a| a.edit(|s| s.resume = false));
 
@@ -150,7 +165,7 @@ fn main() {
         app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 100); a.act(Act::Boosts); a.act(Act::Info) }); app::pump(500); shot(main, &out.join("r2.bmp"));
         app::with(|a| { a.act(Act::Boosts); a.act(Act::Info); a.menu(Some((330.0, 20.0))) }); app::pump(500); shot(main, &out.join("r4.bmp")); app::with(|a| a.close_popups(0));
         app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 200) }); ok("panel oculto a la vista", wait(4000, |a| !a.panel), ""); app::pump(200); shot(main, &out.join("r3.bmp"));
-        key(VK_S, true); app::pump(400); let c = app::with(|a| a.config.as_ref().unwrap().w.h); shot(c, &out.join("r5.bmp")); click(false, Act::Cancel);
+        key(VK_S, true); click(false, Act::Tab(1)); click(false, Act::Row(0, 1)); app::pump(400); let c = app::with(|a| a.config.as_ref().unwrap().w.h); shot(c, &out.join("r5.bmp")); key(VK_ESCAPE, false); click(false, Act::Cancel);
         key(VK_L, false); app::pump(300); let l = app::with(|a| a.list.as_ref().unwrap().w.h);
         unsafe { let _ = SetWindowPos(l, HWND_TOP, 300, 170, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); } app::pump(300); shot(main, &out.join("r6.bmp")); key(VK_L, false);
         app::with(|a| { a.update = vibeplayer::update::Status::Available("9.9.9".into()); a.act(Act::Stop); a.main_dirty() }); app::pump(500); shot(main, &out.join("r1.bmp")); go(-20000);

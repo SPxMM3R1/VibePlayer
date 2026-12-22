@@ -7,6 +7,11 @@ pub const EXTENSIONS: [&str; 24] = ["mkv", "mp4", "m4v", "avi", "mov", "wmv", "w
 pub const SUBTITLES: [&str; 6] = ["srt", "ass", "ssa", "sub", "vtt", "sup"];
 pub const OBSERVED: [&str; 9] = ["time-pos", "duration", "pause", "volume", "mute", "eof-reached", "sub-visibility", "loop-file", "video-params/gamma"];
 
+/// Decodificadores: nombre, opción de libmpv y salida que necesitan. NVDEC y Vulkan solo trabajan sin
+/// copias con la salida Vulkan. Si el elegido no admite un formato, se usa otro de la tarjeta y, al final, el procesador.
+pub const DECODERS: [(&str, &str, &str); 7] = [("Automático", "auto-safe", "d3d11"), ("D3D11VA", "d3d11va,auto-safe", "d3d11"), ("NVDEC (NVIDIA)", "nvdec,auto-safe", "vulkan,d3d11"),
+    ("Vulkan Video", "vulkan,auto-safe", "vulkan,d3d11"), ("D3D12VA (copia)", "d3d12va-copy,auto-safe", "d3d11"), ("DXVA2 (copia)", "dxva2-copy,auto-safe", "d3d11"), ("Procesador", "no", "d3d11")];
+
 fn has(p: &str, list: &[&str]) -> bool {
     Path::new(p).extension().and_then(|e| e.to_str()).is_some_and(|e| list.contains(&e.to_ascii_lowercase().as_str()))
 }
@@ -110,7 +115,10 @@ impl Player {
     /// Aplica los ajustes al motor.
     pub fn apply(&self) {
         let s = &self.settings;
-        self.set("hwdec", if s.hardware { "auto-safe" } else { "no" });
+        let (_, decoder, api) = *DECODERS.iter().find(|d| d.0 == s.decoder).unwrap_or(&DECODERS[0]);
+        // Cambiar la salida reabre el video en pantalla: solo cuando hace falta.
+        if self.mpv.as_ref().and_then(|m| m.get("gpu-api")).is_some_and(|a| a != api) { self.set("gpu-api", api) }
+        self.set("hwdec", decoder);
         self.set("deinterlace", if s.deinterlace == "Auto" { "auto" } else { "no" });
         self.set("video-aspect-override", if s.aspect == "Original" { "no" } else { &s.aspect });
         self.set("hr-seek", if s.exact_seek { "yes" } else { "default" });

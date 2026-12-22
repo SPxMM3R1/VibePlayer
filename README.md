@@ -5,7 +5,8 @@ Reproductor de video minimalista para Windows, hecho con Rust y [libmpv](https:/
 - El video ocupa la ventana y los controles aparecen solo al mover el cursor.
 - Mica en las ventanas y acrílico sobre el video (Windows 11 22H2 o posterior).
 - Video HDR directo y, si quieres, videos normales llevados a HDR en monitores compatibles.
-- Decodificación por hardware, subtítulos, capítulos, capturas y lista de reproducción.
+- Decodificación por GPU, con selector: D3D11VA, NVDEC, Vulkan Video, D3D12VA, DXVA2 o procesador.
+- Subtítulos, capítulos, capturas y lista de reproducción.
 
 ## Instalar
 
