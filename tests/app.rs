@@ -160,8 +160,14 @@ fn main() {
         let main = app::with(|a| a.main.h);
         let go = |y| unsafe { let _ = SetWindowPos(main, HWND_TOPMOST, 200, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); };
         app::with(|a| { a.player.go(0); }); go(150); app::pump(900);
-        app::with(|a| a.edit(|s| s.auto_hdr = true)); app::pump(1500);
-        ok("fluido con HDR automático", app::with(|a| a.player.mpv.as_ref().unwrap().number("frame-drop-count")) < 6.0, app::with(|a| a.player.details().join(" | ")));
+        // Fotogramas perdidos en 4 s de reproducción estable, sin contar la apertura ni el cambio de modo.
+        let lost = |hdr: bool| {
+            app::with(|a| { a.edit(|s| s.auto_hdr = hdr); a.player.seek_to(1.0, false) }); app::pump(1500);
+            let n = || app::with(|a| { let m = a.player.mpv.as_ref().unwrap(); m.number("frame-drop-count") + m.number("decoder-frame-drop-count") });
+            let from = n(); app::pump(4000); n() - from
+        };
+        let (off, on) = (lost(false), lost(true));
+        ok("fluido con HDR automático", on <= off + 2.0, format!("perdidos en 4 s: {off} sin HDR, {on} con HDR"));
         app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 100); a.act(Act::Boosts); a.act(Act::Info) }); app::pump(500); shot(main, &out.join("r2.bmp"));
         app::with(|a| { a.act(Act::Boosts); a.act(Act::Info); a.menu(Some((330.0, 20.0))) }); app::pump(500); shot(main, &out.join("r4.bmp")); app::with(|a| a.close_popups(0));
         app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 200) }); ok("panel oculto a la vista", wait(4000, |a| !a.panel), ""); app::pump(200); shot(main, &out.join("r3.bmp"));
