@@ -2,7 +2,7 @@
 //!
 //! Los mensajes de Windows se convierten en eventos y pasan por una cola: así el estado nunca se toca
 //! dos veces a la vez, aunque Windows llame a la ventana mientras se está atendiendo otro evento.
-use crate::{gfx::*, mpv::{Mpv, Msg}, player::{self, Notice, Player}, settings::{self, Settings}, update::{self, Status}, win::{self, Ask, Backdrop}};
+use crate::{assoc, gfx::*, mpv::{Mpv, Msg}, player::{self, Notice, Player}, settings::{self, Settings}, update::{self, Status}, win::{self, Ask, Backdrop}};
 use std::{cell::{Cell, RefCell}, collections::VecDeque, sync::Mutex};
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -27,8 +27,8 @@ const LOGO: &str = "M4 3L20 12L4 21Z";
 const CROSS: &str = "M4 4L18 18M18 4L4 18";
 const PLUS: &str = "M11 3V19M3 11H19";
 const GEAR: &str = "M10 1H14L14.7 4.2L17.2 5.2L20 3.6L22.4 7L20.2 9.3V12L22.8 14L21 17.5L17.8 17.2L15.6 19L15 22.5H10.5L9 19.3L6.7 18L3.5 19L1.5 15.5L3.9 13V10.5L1.3 8.2L3.3 4.8L6.6 5.4L9 4ZM12 8A4 4 0 1 0 12 16A4 4 0 1 0 12 8Z";
-const TABS: [(&str, &str); 4] = [("General", GEAR), ("Vídeo", "M1 4H23V20H1ZM7 6V18H17V6ZM3 6V8H5V6ZM3 11V13H5V11ZM3 16V18H5V16ZM19 6V8H21V6ZM19 11V13H21V11ZM19 16V18H21V16Z"),
-    ("Audio", "M2 8H7L14 2V22L7 16H2ZM17 7H19V17H17Z"), ("Subtítulos", "M2 3H22V16H17V21L11 16H2Z")];
+const TABS: [(&str, &str); 5] = [("General", GEAR), ("Vídeo", "M1 4H23V20H1ZM7 6V18H17V6ZM3 6V8H5V6ZM3 11V13H5V11ZM3 16V18H5V16ZM19 6V8H21V6ZM19 11V13H21V11ZM19 16V18H21V16Z"),
+    ("Audio", "M2 8H7L14 2V22L7 16H2ZM17 7H19V17H17Z"), ("Subtítulos", "M2 3H22V16H17V21L11 16H2Z"), ("Archivos", "M2 4H10L12 7H22V20H2ZM10 10V17L16 13.5Z")];
 
 // ---------------------------------------------------------------- eventos
 
@@ -37,7 +37,7 @@ pub enum Mouse { Move, Down, Up, Double, Right }
 
 pub enum Ev {
     Key(isize, u16), Mouse(isize, Mouse, i32, i32), Wheel(isize, f32), Leave(isize), Timer(usize), Layout, Resized(isize), Paint(isize),
-    Drop(isize, Vec<String>), Engine(std::result::Result<Mpv, String>), Mpv(Msg), Asked(Ask, Vec<String>), Close(isize), Inactive, Scale(isize, f32), Update(Status),
+    Drop(isize, Vec<String>), Engine(std::result::Result<Mpv, String>), Mpv(Msg), Asked(Ask, Vec<String>), Close(isize), Inactive, Scale(isize, f32), Update(Status), Sized, Focus(isize),
 }
 
 thread_local! {
@@ -136,6 +136,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_NCMOUSEMOVE | WM_MOUSELEAVE => { send(Ev::Leave(me)); return def() }
         WM_MOUSEWHEEL => { send(Ev::Wheel(me, ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0)); return LRESULT(0) }
+        WM_EXITSIZEMOVE if main => { send(Ev::Sized); return LRESULT(0) }
+        WM_SETFOCUS if config => { send(Ev::Focus(me)); return LRESULT(0) }
         WM_TIMER => { send(Ev::Timer(wp.0)); return LRESULT(0) }
         WM_WINDOWPOSCHANGED => { let r = def(); send(if main { Ev::Layout } else { Ev::Resized(me) }); return r }
         WM_DPICHANGED => {
@@ -163,7 +165,7 @@ pub enum Act {
     Nothing, Min, Max, Close, Update,
     Play, Stop, Prev, Next, Frame, List, Boosts, Loop, Sound, Info, Shot, Subs, Mute, Seek, Volume, Boost(usize),
     ListAdd, ListClose, ListRow(usize),
-    Tab(usize), Row(usize, usize), Slide(usize, usize), Zero(usize, usize), Accept, Cancel,
+    Tab(usize), Row(usize, usize), Slide(usize, usize), Zero(usize, usize), Ext(usize), AllExt, Associate, Accept, Cancel,
 }
 impl Act { fn slider(self) -> bool { matches!(self, Act::Seek | Act::Volume | Act::Slide(..)) } }
 
@@ -209,7 +211,7 @@ impl Popup {
 // ---------------------------------------------------------------- configuración
 
 type Get<T> = fn(&mut Settings) -> &mut T;
-enum Row { Head(&'static str), Check(&'static str, Get<bool>), Pick(&'static str, Vec<&'static str>, Get<String>), Delay(Get<i32>), Folder, Update }
+enum Row { Head(&'static str), Check(&'static str, Get<bool>), Pick(&'static str, Vec<&'static str>, Get<String>), Delay(Get<i32>), Folder, Update, Types, Associate, Note(&'static str) }
 
 fn page(tab: usize) -> [Vec<Row>; 2] {
     use Row::*;
@@ -224,6 +226,9 @@ fn page(tab: usize) -> [Vec<Row>; 2] {
             vec![Head("Proyección"), Pick("Formato de imagen:", vec!["Original", "16:9", "4:3", "2.35:1"], |s| &mut s.aspect), Head("HDR"), Check("Llevar videos normales a HDR", |s| &mut s.auto_hdr)]],
         2 => [vec![Head("Configuración general"), Pick("Altavoces:", vec!["Automático", "Estéreo", "5.1", "7.1"], |s| &mut s.channels), Check("Enviar audio original por HDMI o S/PDIF", |s| &mut s.bitstream)],
             vec![Head("Sincronización de labios"), Delay(|s| &mut s.audio_delay)]],
+        4 => [vec![Head("Videos que abrirá VibePlayer"), Types],
+            vec![Head("Aplicación predeterminada"), Associate, Note("Windows pide que lo confirmes tú: el botón registra los formatos"),
+                Note("marcados y abre su página. Allí pulsa «Establecer"), Note("predeterminado» o elige VibePlayer en cada formato."), Note("En rojo, los que ya se abren con VibePlayer.")]],
         _ => {
             let mut fonts = vec!["Agency FB"];
             fonts.extend(settings::FONTS.iter().filter(|f| !f.contains("WinUI")));
@@ -270,6 +275,8 @@ pub struct App {
     placed: RECT,
     pub update: Status,
     restart: bool,
+    /// Formatos que hoy se abren con VibePlayer.
+    defaults: Vec<bool>,
 }
 
 /// Cómo abrir la ventana. Las pruebas la abren sin tomar el foco.
@@ -306,8 +313,8 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         let gfx = Gfx::new(&settings.ui_font).map_err(e)?;
 
         let k = GetDpiForSystem() as f32 / 96.0;
-        let (ww, hh) = ((960.0 * k) as i32, ((540.0 + TITLE) * k) as i32);
         let work = win::monitor(HWND::default()).1;
+        let (ww, hh) = (((settings.window_width.clamp(680.0, 16000.0) * k).round() as i32).min(work.right - work.left), ((settings.window_height.clamp(400.0, 16000.0) * k).round() as i32).min(work.bottom - work.top));
         let (x, y) = opts.at.unwrap_or((work.left + (work.right - work.left - ww) / 2, work.top + (work.bottom - work.top - hh) / 2));
         let a = RECT { left: x, top: y, right: x + ww, bottom: y + hh };
         let main = create(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, FRAME, CLASS, "VibePlayer", a, HWND::default()).map_err(e)?;
@@ -323,14 +330,14 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         DragAcceptFiles(over, true);
         DragAcceptFiles(main, true);
 
-        let (volume, on_top, full) = (settings.volume, settings.on_top, settings.app_fullscreen);
+        let (volume, on_top, full, max) = (settings.volume, settings.on_top, settings.app_fullscreen, settings.maximized);
         let mut player = Player::new(settings);
         if !files.is_empty() { player.open(files) }
         let app = App { gfx, player, main: Win::new(main), over: Win::new(over), stage, glass, list: None, config: None, popups: vec![], panel: true, open: Open::None, info: None, osd: None,
-            tip: None, tip_on: false, down: None, before: Default::default(), opts, placed: Default::default(), update: Status::Idle, restart: false };
+            tip: None, tip_on: false, down: None, before: Default::default(), opts, placed: Default::default(), update: Status::Idle, restart: false, defaults: vec![] };
         APP.with(|c| *c.borrow_mut() = Some(app));
         send(Ev::Layout);
-        let _ = ShowWindow(main, if opts.activate { SW_SHOW } else { SW_SHOWNOACTIVATE });
+        let _ = ShowWindow(main, if opts.activate && max { SW_SHOWMAXIMIZED } else if opts.activate { SW_SHOW } else { SW_SHOWNOACTIVATE });
         let _ = ShowWindow(over, SW_SHOWNOACTIVATE);
         if on_top { with(|a| a.top(true)) }
         if full { with(|a| a.fullscreen()) }
@@ -403,6 +410,9 @@ impl App {
                 self.sync()
             },
             Ev::Inactive => self.close_popups(0),
+            // Se guarda al soltar el borde, sin esperar al cierre. Con la configuración abierta aún hay cambios sin aceptar.
+            Ev::Sized => { self.keep_size(); if self.config.is_none() { self.player.settings.save() } }
+            Ev::Focus(_) => self.refresh_defaults(),
             Ev::Update(s) => { self.update = s; self.main.dirty = true; if let Some(c) = &mut self.config { c.w.dirty = true } }
             Ev::Close(h) => {
                 if self.config.as_ref().is_some_and(|c| id(c.w.h) == h) { self.close_config(false) }
@@ -537,6 +547,15 @@ impl App {
             Act::Tab(i) => if let Some(c) = &mut self.config { c.tab = i; c.w.dirty = true },
             Act::Row(c, i) => self.row(c, i),
             Act::Zero(c, i) => self.delay(c, i, 0),
+            Act::Ext(i) => self.edit(|s| { let e = player::VIDEO[i]; if s.video_types.iter().any(|t| t == e) { s.video_types.retain(|t| t != e) } else { s.video_types.push(e.into()) } }),
+            Act::AllExt => self.edit(|s| s.video_types = if s.video_types.len() < player::VIDEO.len() { player::VIDEO.iter().map(|e| e.to_string()).collect() } else { vec![] }),
+            Act::Associate => {
+                // Es una orden inmediata: «Cancelar» ya no la deshace, así que la selección se guarda.
+                let types = self.player.settings.video_types.clone();
+                if let Some(c) = &mut self.config { c.old.video_types = types.clone(); c.old.save() }
+                if assoc::register(&types) { assoc::open_settings() } else { self.player.notice = Some(Notice::Text("No se pudieron registrar los formatos".into())) }
+                self.refresh_defaults();
+            }
             Act::Accept => self.close_config(true), Act::Cancel => self.close_config(false),
             Act::Nothing | Act::Seek | Act::Volume | Act::Slide(..) => {}
         }
@@ -619,6 +638,16 @@ impl App {
             _ => { self.check_update(true); if let Some(c) = &mut self.config { c.w.dirty = true } }
         }
     }
+    fn refresh_defaults(&mut self) { self.defaults = assoc::current(); if let Some(c) = &mut self.config { c.w.dirty = true } }
+    /// Anota el tamaño normal de la ventana, aunque ahora esté maximizada o en pantalla completa.
+    fn keep_size(&mut self) {
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if FULL.get() { p = self.before } else if unsafe { GetWindowPlacement(self.main.h, &mut p) }.is_err() { return }
+        let (r, k) = (p.rcNormalPosition, self.main.scale);
+        let s = &mut self.player.settings;
+        (s.window_width, s.window_height) = ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k);
+        s.maximized = p.showCmd == SW_SHOWMAXIMIZED.0 as u32 || (p.showCmd == SW_SHOWMINIMIZED.0 as u32 && p.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0);
+    }
     fn update_text(&self) -> String {
         let v = update::version();
         match &self.update {
@@ -630,6 +659,7 @@ impl App {
     pub fn quit(&mut self) {
         self.close_popups(0);
         if self.config.is_some() { self.close_config(false) }
+        self.keep_size();
         unsafe {
             let _ = ShowWindow(self.over.h, SW_HIDE);
             for g in &self.glass { let _ = ShowWindow(g.0, SW_HIDE); }
@@ -866,6 +896,7 @@ impl App {
         let Some(h) = self.child("Configuración de VibePlayer", WS_POPUP, x, y.max(win::monitor(self.main.h).1.top), 838.0, 518.0) else { return };
         CONFIG.set(id(h));
         self.config = Some(Config { w: Win::new(h), tab: 0, old: self.player.settings.clone(), focus: None });
+        self.refresh_defaults();
         self.redraw();
         unsafe { let _ = ShowWindow(h, if self.opts.activate { SW_SHOW } else { SW_SHOWNOACTIVATE }); }
     }
@@ -875,7 +906,7 @@ impl App {
         CONFIG.set(0);
         let (h, old) = (c.w.h, c.old);
         drop(c.w);
-        if accept { self.player.settings.save() } else { self.edit(|s| *s = Settings { volume: s.volume, ..old }) }
+        if accept { self.player.settings.save() } else { self.edit(|s| *s = Settings { volume: s.volume, window_width: s.window_width, window_height: s.window_height, maximized: s.maximized, ..old }) }
         unsafe { if self.opts.activate { let _ = SetForegroundWindow(self.main.h); } let _ = DestroyWindow(h); }
     }
     /// Cambia los ajustes y los aplica al momento.
@@ -946,7 +977,7 @@ impl App {
         if let Some(mut c) = self.config.take_if(|c| c.w.dirty) {
             let mut s = self.player.settings.clone();
             let (tab, focus, update) = (c.tab, c.focus, self.update_text());
-            ok &= c.w.paint(&self.gfx, |g, w, h, o| draw_config(g, w, h, o, tab, focus, &mut s, &update));
+            ok &= c.w.paint(&self.gfx, |g, w, h, o| draw_config(g, w, h, o, tab, focus, &mut s, &update, &self.defaults));
             self.config = Some(c);
         }
         for i in 0..self.popups.len() {
@@ -1163,7 +1194,7 @@ fn draw_popup(g: &Gfx, w: f32, h: f32, p: &Popup, rows: Vec<R>) -> Vec<(R, Act)>
     vec![]
 }
 
-fn draw_config(g: &Gfx, w: f32, h: f32, hover: Option<Act>, tab: usize, focus: Option<Act>, s: &mut Settings, update: &str) -> Vec<(R, Act)> {
+fn draw_config(g: &Gfx, w: f32, h: f32, hover: Option<Act>, tab: usize, focus: Option<Act>, s: &mut Settings, update: &str, defaults: &[bool]) -> Vec<(R, Act)> {
     let mut hits = vec![];
     let ring = |a: R, act: Act| if focus == Some(act) { g.frame(a, 1.0, ACCENT) };
     g.text("Configuración", r(14.0, 0.0, 300.0, 36.0), 13.0, false, Align::Left, 0xFFA5B1BA);
@@ -1210,6 +1241,29 @@ fn draw_config(g: &Gfx, w: f32, h: f32, hover: Option<Act>, tab: usize, focus: O
                     hits.push((z, Act::Zero(c, i)));
                     y += 80.0;
                 }
+                Row::Types => {
+                    for (n, e) in player::VIDEO.iter().enumerate() {
+                        let a = r(x + 10.0 + (n % 3) as f32 * 122.0, y + (n / 3) as f32 * 33.0, 118.0, 33.0);
+                        let name = e.to_uppercase();
+                        check(g, a, "", s.video_types.iter().any(|t| t == e), hover == Some(Act::Ext(n)), focus == Some(Act::Ext(n)));
+                        g.text(&name, r(a.x + 34.0, a.y, a.w - 34.0, a.h), 13.0, false, Align::Left, if defaults.get(n) == Some(&true) { HEAD } else { INK });
+                        hits.push((a, Act::Ext(n)));
+                    }
+                    y += player::VIDEO.len().div_ceil(3) as f32 * 33.0 + 8.0;
+                    let a = r(x + 10.0, y, 150.0, 32.0);
+                    flat(g, a, if s.video_types.len() < player::VIDEO.len() { "Marcar todos" } else { "Desmarcar todos" }, hover == Some(Act::AllExt));
+                    ring(a, Act::AllExt);
+                    hits.push((a, Act::AllExt));
+                    y += 40.0;
+                }
+                Row::Associate => {
+                    let a = r(x + 10.0, y + 2.0, cw - 20.0, 32.0);
+                    flat(g, a, "Usar VibePlayer para los marcados", hover == Some(Act::Associate));
+                    ring(a, Act::Associate);
+                    hits.push((a, Act::Associate));
+                    y += 44.0;
+                }
+                Row::Note(t) => { g.text(t, r(x + 10.0, y, cw - 10.0, 20.0), 12.0, false, Align::Left, SOFT); y += 20.0 }
                 Row::Update => { let a = r(x + 10.0, y + 2.0, cw - 20.0, 32.0); flat(g, a, update, on); ring(a, act); hits.push((a, act)); y += 40.0 }
                 Row::Folder => { let a = r(x + 10.0, y, cw - 20.0, 32.0); flat(g, a, &s.capture_folder, on); ring(a, act); hits.push((a, act)); y += 40.0 }
             }

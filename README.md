@@ -15,6 +15,8 @@ Reproductor de video minimalista para Windows, hecho con Rust y [libmpv](https:/
 
 Funciona en Windows 10 (1809 o posterior) y 11 de 64 bits. El instalador no está firmado, así que Windows puede mostrar un aviso de SmartScreen la primera vez.
 
+Para abrir tus videos siempre con VibePlayer, elige los formatos en Configuración → Archivos y confírmalo en la página de Windows que se abre.
+
 ## Actualizaciones
 
 VibePlayer consulta las versiones de este repositorio como máximo cada 12 horas. Si hay una nueva, la descarga, comprueba su huella SHA-256 y la instala al cerrar la aplicación, sin interrumpir el video. También puedes instalarla al momento desde la barra de título. Se desactiva en Configuración → General. La consulta no envía datos personales ni de tus archivos.

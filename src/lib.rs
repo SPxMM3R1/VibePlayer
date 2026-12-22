@@ -1,4 +1,5 @@
 pub mod app;
+pub mod assoc;
 pub mod gfx;
 pub mod mpv;
 pub mod player;

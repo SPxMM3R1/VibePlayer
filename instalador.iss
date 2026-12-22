@@ -144,3 +144,17 @@ begin
   if not Result and not UninstallSilent then
     MsgBox('VibePlayer está abierto. Ciérralo y vuelve a intentarlo.', mbError, MB_OK);
 end;
+
+// Los formatos que se asociaron desde Configuración vuelven a la app que tenían.
+procedure CurUninstallStepChanged(Paso: TUninstallStep);
+var Tipos: TArrayOfString; I: Integer; Actual, Antes: String;
+begin
+  if Paso <> usUninstall then Exit;
+  if RegGetValueNames(HKCU, 'Software\VibePlayer\Anterior', Tipos) then
+    for I := 0 to GetArrayLength(Tipos) - 1 do
+      if RegQueryStringValue(HKCU, 'Software\Classes\' + Tipos[I], '', Actual) and (Actual = 'VibePlayer.Archivo') then
+        if RegQueryStringValue(HKCU, 'Software\VibePlayer\Anterior', Tipos[I], Antes) and (Antes <> '') then
+          RegWriteStringValue(HKCU, 'Software\Classes\' + Tipos[I], '', Antes)
+        else
+          RegDeleteValue(HKCU, 'Software\Classes\' + Tipos[I], '');
+end;

@@ -27,6 +27,7 @@ pub fn decorate(h: HWND, kind: Backdrop) {
     let set = |a: i32, v: i32| unsafe { let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(a), &v as *const _ as _, 4); };
     set(20, 1); // modo oscuro
     set(33, 1); // esquinas cuadradas
+    set(34, 0xFFFFFFFEu32 as i32); // sin la línea clara que Windows dibuja en el borde
     if matches!(kind, Backdrop::None) { return }
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(h, &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 });

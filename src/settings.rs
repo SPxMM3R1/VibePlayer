@@ -38,6 +38,12 @@ pub struct Settings {
     pub auto_hdr: bool,
     pub auto_update: bool,
     pub volume: f64,
+    /// Tamaño de la ventana en unidades lógicas.
+    pub window_width: f32,
+    pub window_height: f32,
+    pub maximized: bool,
+    /// Formatos que se asocian con VibePlayer.
+    pub video_types: Vec<String>,
 }
 
 impl Default for Settings {
@@ -49,6 +55,7 @@ impl Default for Settings {
             aspect: s("Original"), channels: s("Automático"), bitstream: false, audio_delay: 0, sub_font: s("Agency FB"),
             sub_size: s("Normal"), sub_color: s("Amarillo"), sub_codepage: s("Automática"), sub_auto: true, sub_delay: 0,
             smooth: false, detail: false, light: false, audio_boost: false, auto_hdr: false, auto_update: true, volume: 70.0,
+            window_width: 960.0, window_height: 568.0, maximized: false, video_types: crate::player::VIDEO.iter().map(|e| e.to_string()).collect(),
         }
     }
 }

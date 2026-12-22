@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 pub const EXTENSIONS: [&str; 24] = ["mkv", "mp4", "m4v", "avi", "mov", "wmv", "webm", "ts", "m2ts", "mts", "mpg", "mpeg", "flv", "ogv",
     "vob", "3gp", "divx", "mp3", "flac", "m4a", "ogg", "opus", "wav", "aac"];
+/// Solo video, para asociar archivos.
+pub const VIDEO: &[&str] = &["mkv", "mp4", "m4v", "avi", "mov", "wmv", "webm", "ts", "m2ts", "mts", "mpg", "mpeg", "flv", "ogv", "vob", "3gp", "divx"];
 pub const SUBTITLES: [&str; 6] = ["srt", "ass", "ssa", "sub", "vtt", "sup"];
 pub const OBSERVED: [&str; 9] = ["time-pos", "duration", "pause", "volume", "mute", "eof-reached", "sub-visibility", "loop-file", "video-params/gamma"];
 

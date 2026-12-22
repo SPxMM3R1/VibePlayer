@@ -58,8 +58,10 @@ fn main() {
     std::fs::write(d.join("malo.mp4"), "no es un video").unwrap();
     std::env::set_var("VIBEPLAYER_DATA", &data);
     std::env::set_var("VIBEPLAYER_BASE", &base);
+    // Las asociaciones se escriben en una clave de prueba, no en las tuyas.
+    std::env::set_var("VIBEPLAYER_REGISTRO", "Software\\VibePlayerPruebas");
     // Formato de la versión 0.0.1, con BOM.
-    std::fs::write(data.join("settings.json"), format!("\u{feff}{{\"Volume\":0,\"AutoUpdate\":false,\"CaptureFolder\":{:?}}}", shots.to_string_lossy())).unwrap();
+    std::fs::write(data.join("settings.json"), format!("\u{feff}{{\"Volume\":0,\"AutoUpdate\":false,\"WindowWidth\":1000,\"WindowHeight\":608,\"CaptureFolder\":{:?}}}", shots.to_string_lossy())).unwrap();
 
     let t0 = std::time::Instant::now();
     app::start(vec![v.join("Prueba 1.mp4").to_string_lossy().into()], Options { activate: false, at: Some((-20000, 0)) }).unwrap();
@@ -156,8 +158,22 @@ fn main() {
     let work = app::with(|a| win::monitor(a.main.h).1); ok("maximizar respeta la barra de tareas", size().1 + 28 <= work.bottom - work.top && size().0 == work.right - work.left, format!("{:?}", size()));
     app::with(|a| a.maximize()); app::pump(500); ok("restaurar", size() == old, format!("{:?}", size()));
 
+    ok("abre con el tamaño guardado", old == (1000, 580), format!("{old:?}"));
+    let main = app::with(|a| a.main.h);
+    unsafe { let _ = SetWindowPos(main, None, 0, 0, 1100, 700, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); SendMessageW(main, WM_EXITSIZEMOVE, WPARAM(0), LPARAM(0)); }
+    app::pump(200); let s = Settings::load(); ok("guarda el tamaño nuevo", (s.window_width, s.window_height, s.maximized) == (1100.0, 700.0, false), format!("{} × {}", s.window_width, s.window_height));
+
+    use vibeplayer::assoc;
+    assoc::register(&["avi".into()]); // estado previo: AVI ya era de VibePlayer
+    key(VK_S, true); click(false, Act::Tab(4)); click(false, Act::AllExt); click(false, Act::Ext(0)); click(false, Act::Ext(1)); click(false, Act::Associate); click(false, Act::Cancel);
+    let of = |e: &str| (assoc::get(&format!("Classes\\.{e}"), "").unwrap_or_default(), assoc::get("VibePlayer\\Capabilities\\FileAssociations", &format!(".{e}")).unwrap_or_default());
+    let mine = "VibePlayer.Archivo".to_string();
+    ok("asocia solo los marcados", of("mkv") == (mine.clone(), mine.clone()) && of("mp4").0 == mine && of("avi") == Default::default() && of("mp3") == Default::default(), format!("{:?} {:?}", of("mkv"), of("avi")));
+    ok("el comando abre este programa", assoc::get("Classes\\VibePlayer.Archivo\\shell\\open\\command", "").is_some_and(|c| c.ends_with(".exe\" \"%1\"")), "");
+    ok("recuerda los formatos", Settings::load().video_types == ["mkv", "mp4"], "");
+    let _ = Command::new("reg").args(["delete", "HKCU\\Software\\VibePlayerPruebas", "/f"]).output();
+
     if let Some(out) = std::env::var_os("VIBEPLAYER_CAPTURAS").map(PathBuf::from) {
-        let main = app::with(|a| a.main.h);
         let go = |y| unsafe { let _ = SetWindowPos(main, HWND_TOPMOST, 200, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); };
         app::with(|a| { a.player.go(0); }); go(150); app::pump(900);
         // Fotogramas perdidos en 4 s de reproducción estable, sin contar la apertura ni el cambio de modo.
@@ -171,7 +187,7 @@ fn main() {
         app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 100); a.act(Act::Boosts); a.act(Act::Info) }); app::pump(500); shot(main, &out.join("r2.bmp"));
         app::with(|a| { a.act(Act::Boosts); a.act(Act::Info); a.menu(Some((330.0, 20.0))) }); app::pump(500); shot(main, &out.join("r4.bmp")); app::with(|a| a.close_popups(0));
         app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 200) }); ok("panel oculto a la vista", wait(4000, |a| !a.panel), ""); app::pump(200); shot(main, &out.join("r3.bmp"));
-        key(VK_S, true); click(false, Act::Tab(1)); click(false, Act::Row(0, 1)); app::pump(400); let c = app::with(|a| a.config.as_ref().unwrap().w.h); shot(c, &out.join("r5.bmp")); key(VK_ESCAPE, false); click(false, Act::Cancel);
+        key(VK_S, true); click(false, Act::Tab(1)); click(false, Act::Row(0, 1)); app::pump(400); let c = app::with(|a| a.config.as_ref().unwrap().w.h); shot(c, &out.join("r5.bmp")); key(VK_ESCAPE, false); click(false, Act::Tab(4)); app::pump(300); shot(c, &out.join("r7.bmp")); click(false, Act::Cancel);
         key(VK_L, false); app::pump(300); let l = app::with(|a| a.list.as_ref().unwrap().w.h);
         unsafe { let _ = SetWindowPos(l, HWND_TOP, 300, 170, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); } app::pump(300); shot(main, &out.join("r6.bmp")); key(VK_L, false);
         app::with(|a| { a.update = vibeplayer::update::Status::Available("9.9.9".into()); a.act(Act::Stop); a.main_dirty() }); app::pump(500); shot(main, &out.join("r1.bmp")); go(-20000);
