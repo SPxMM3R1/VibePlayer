@@ -7,7 +7,7 @@ $dir = "$env:LOCALAPPDATA\Programs\VibePlayer"
 $exe = "$dir\VibePlayer.exe"
 $desinstalar = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0B7C0E-6F0B-4C39-9C0B-5E1D2A7F4C11}_is1"
 
-function Comprobar($nombre, $valor) { if ($valor) { "ok    $nombre" } else { throw "FALLA $nombre" } }
+function Comprobar($nombre, $valor) { if ($valor) { Write-Host "ok    $nombre" } else { throw "FALLA $nombre" } }
 function Esperar($segundos, [scriptblock]$c) { for ($i = 0; $i -lt $segundos * 2; $i++) { if (& $c) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
 function Abrir {
   $p = Start-Process $exe -PassThru
