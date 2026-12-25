@@ -7,7 +7,7 @@ use std::{cell::{Cell, RefCell}, collections::VecDeque, sync::Mutex};
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::{Com::{CoInitializeEx, COINIT_APARTMENTTHREADED}, LibraryLoader::GetModuleHandleW, Threading::*};
+use windows::Win32::System::{DataExchange::COPYDATASTRUCT, Com::{CoInitializeEx, COINIT_APARTMENTTHREADED}, LibraryLoader::GetModuleHandleW, Threading::*};
 use windows::Win32::UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*};
 
 const TITLE: f32 = 28.0;
@@ -37,7 +37,7 @@ pub enum Mouse { Move, Down, Up, Double, Right }
 
 pub enum Ev {
     Key(isize, u16), Mouse(isize, Mouse, i32, i32), Wheel(isize, f32), Leave(isize), Timer(usize), Layout, Resized(isize), Paint(isize),
-    Drop(isize, Vec<String>), Engine(std::result::Result<Mpv, String>), Mpv(Msg), Asked(Ask, Vec<String>), Close(isize), Inactive, Scale(isize, f32), Update(Status), Sized, Focus(isize),
+    Drop(isize, Vec<String>), Engine(std::result::Result<Mpv, String>), Mpv(Msg), Asked(Ask, Vec<String>), Close(isize), Inactive, Scale(isize, f32), Update(Status), Sized, Focus(isize), Launched(Vec<String>),
 }
 
 thread_local! {
@@ -147,6 +147,15 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             return LRESULT(0);
         }
         WM_DROPFILES => { send(Ev::Drop(me, win::dropped(HDROP(wp.0 as _)))); return LRESULT(0) }
+        // Otro VibePlayer recién abierto entrega sus archivos a esta ventana.
+        WM_COPYDATA if main => {
+            let d = &*(lp.0 as *const COPYDATASTRUCT);
+            if d.dwData != LAUNCH || d.cbData > 1 << 20 { return LRESULT(0) }
+            let bytes = if d.cbData == 0 { &[][..] } else { std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize) };
+            let Ok(files) = serde_json::from_slice(bytes) else { return LRESULT(0) };
+            send(Ev::Launched(files));
+            return LRESULT(1);
+        }
         WM_CLOSE => { send(Ev::Close(me)); return LRESULT(0) }
         WM_ENGINE => {
             loop { let Some(ev) = FROM_ENGINE.lock().unwrap().pop_front() else { break }; send(ev) }
@@ -275,6 +284,8 @@ pub struct App {
     placed: RECT,
     pub update: Status,
     restart: bool,
+    /// Cuándo llegaron los últimos archivos desde fuera.
+    launched: std::time::Instant,
     /// Formatos que hoy se abren con VibePlayer.
     defaults: Vec<bool>,
 }
@@ -290,6 +301,10 @@ fn create(ex: WINDOW_EX_STYLE, style: WINDOW_STYLE, class: PCWSTR, title: &str, 
     }
 }
 const CLASS: PCWSTR = w!("VibePlayer");
+/// La ventana principal tiene su propia clase para que otro VibePlayer la encuentre.
+const MAIN_CLASS: PCWSTR = w!("VibePlayer.Principal");
+const LAUNCH: usize = 0x56425031;
+const IN_USE: PCWSTR = w!("VibePlayer.EnUso");
 const FRAME: WINDOW_STYLE = WINDOW_STYLE(WS_POPUP.0 | WS_THICKFRAME.0 | WS_CAPTION.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0 | WS_CLIPCHILDREN.0);
 
 /// Crea la ventana y arranca el motor.
@@ -299,10 +314,10 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let inst: HINSTANCE = GetModuleHandleW(None).map_err(e)?.into();
-        RegisterClassExW(&WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, style: CS_DBLCLKS, lpfnWndProc: Some(wndproc), hInstance: inst,
-            hIcon: win::app_icon(GetSystemMetrics(SM_CXICON)), hIconSm: win::app_icon(GetSystemMetrics(SM_CXSMICON)), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: CLASS, ..Default::default() });
+        for class in [CLASS, MAIN_CLASS] { RegisterClassExW(&WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, style: CS_DBLCLKS, lpfnWndProc: Some(wndproc), hInstance: inst,
+            hIcon: win::app_icon(GetSystemMetrics(SM_CXICON)), hIconSm: win::app_icon(GetSystemMetrics(SM_CXSMICON)), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: class, ..Default::default() }); }
         // El instalador espera a que se suelte este aviso; y la app, a que termine una instalación en curso.
-        let _ = CreateMutexW(None, false, w!("VibePlayer.EnUso"));
+        let _ = CreateMutexW(None, false, IN_USE);
         for _ in 0..150 {
             let Ok(m) = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, w!("VibePlayer.Instalando")) else { break };
             let _ = CloseHandle(m);
@@ -317,7 +332,7 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         let (ww, hh) = (((settings.window_width.clamp(680.0, 16000.0) * k).round() as i32).min(work.right - work.left), ((settings.window_height.clamp(400.0, 16000.0) * k).round() as i32).min(work.bottom - work.top));
         let (x, y) = opts.at.unwrap_or((work.left + (work.right - work.left - ww) / 2, work.top + (work.bottom - work.top - hh) / 2));
         let a = RECT { left: x, top: y, right: x + ww, bottom: y + hh };
-        let main = create(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, FRAME, CLASS, "VibePlayer", a, HWND::default()).map_err(e)?;
+        let main = create(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, FRAME, MAIN_CLASS, "VibePlayer", a, HWND::default()).map_err(e)?;
         MAIN.set(id(main));
         win::decorate(main, Backdrop::Mica);
         let _ = SetWindowPos(main, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -334,7 +349,7 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         let mut player = Player::new(settings);
         if !files.is_empty() { player.open(files) }
         let app = App { gfx, player, main: Win::new(main), over: Win::new(over), stage, glass, list: None, config: None, popups: vec![], panel: true, open: Open::None, info: None, osd: None,
-            tip: None, tip_on: false, down: None, before: Default::default(), opts, placed: Default::default(), update: Status::Idle, restart: false, defaults: vec![] };
+            tip: None, tip_on: false, down: None, before: Default::default(), opts, placed: Default::default(), update: Status::Idle, restart: false, launched: std::time::Instant::now(), defaults: vec![] };
         APP.with(|c| *c.borrow_mut() = Some(app));
         send(Ev::Layout);
         let _ = ShowWindow(main, if opts.activate && max { SW_SHOWMAXIMIZED } else if opts.activate { SW_SHOW } else { SW_SHOWNOACTIVATE });
@@ -352,7 +367,34 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
     Ok(())
 }
 
+/// Si ya hay un VibePlayer abierto, le entrega los archivos y devuelve `true`.
+fn hand_over(files: &[String]) -> bool {
+    // La otra ventana puede tener otra carpeta de trabajo: las rutas van completas.
+    let full: Vec<String> = files.iter().map(|f| if f.contains("://") { f.clone() } else { std::path::absolute(f).map_or(f.clone(), |p| p.to_string_lossy().into_owned()) }).collect();
+    let json = serde_json::to_vec(&full).unwrap_or_default();
+    unsafe {
+        for _ in 0..100 {
+            // Invisible significa que aún está arrancando o que ya se está cerrando: se espera.
+            if let Some(h) = FindWindowW(MAIN_CLASS, None).ok().filter(|h| IsWindowVisible(*h).as_bool()) {
+                let (mut pid, mut answer) = (0, 0);
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                let _ = AllowSetForegroundWindow(pid);
+                let d = COPYDATASTRUCT { dwData: LAUNCH, cbData: json.len() as u32, lpData: json.as_ptr() as _ };
+                SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as _), SMTO_ABORTIFHUNG, 5000, Some(&mut answer));
+                return answer == 1;
+            }
+            // Quien crea el aviso es el primero y sigue adelante; se conserva hasta que termina el proceso.
+            let Ok(m) = CreateMutexW(None, false, IN_USE) else { return false };
+            if GetLastError() != ERROR_ALREADY_EXISTS { return false }
+            let _ = CloseHandle(m);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    false
+}
+
 pub fn run(files: Vec<String>) -> std::result::Result<(), String> {
+    if hand_over(&files) { return Ok(()) }
     start(files, Options { activate: true, at: None })?;
     unsafe {
         let mut m = MSG::default();
@@ -412,6 +454,18 @@ impl App {
             Ev::Inactive => self.close_popups(0),
             // Se guarda al soltar el borde, sin esperar al cierre. Con la configuración abierta aún hay cambios sin aceptar.
             Ev::Sized => { self.keep_size(); if self.config.is_none() { self.player.settings.save() } }
+            Ev::Launched(files) => {
+                // Al abrir varios archivos a la vez, Windows inicia un programa por cada uno: el primero se reproduce y el resto va a la lista.
+                let burst = self.launched.elapsed().as_millis() < 1000 && self.player.index.is_some();
+                self.launched = std::time::Instant::now();
+                if burst { let new = files.into_iter().filter(|f| !self.player.items.iter().any(|i| i.eq_ignore_ascii_case(f))).collect(); self.player.add(new); if let Some(l) = &mut self.list { l.w.dirty = true } }
+                else if !files.is_empty() { self.player.open(files) }
+                unsafe {
+                    if IsIconic(self.main.h).as_bool() { let _ = ShowWindow(self.main.h, SW_RESTORE); }
+                    if self.opts.activate { let _ = SetForegroundWindow(self.main.h); }
+                }
+                self.sync();
+            }
             Ev::Focus(_) => self.refresh_defaults(),
             Ev::Update(s) => { self.update = s; self.main.dirty = true; if let Some(c) = &mut self.config { c.w.dirty = true } }
             Ev::Close(h) => {

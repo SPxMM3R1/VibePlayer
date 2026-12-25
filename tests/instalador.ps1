@@ -33,6 +33,9 @@ Comprobar "aparece en Abrir con" ((Get-Item "HKCU:\Software\Classes\.mkv\OpenWit
 $p = Abrir
 Start-Sleep 4
 Comprobar "el motor arranca" (-not $p.HasExited -and ($p.Modules.ModuleName -contains "libmpv-2.dll"))
+$otro = Start-Process $exe -PassThru
+$null = $otro.Handle
+Comprobar "usa una sola ventana" ($otro.WaitForExit(15000) -and $otro.ExitCode -eq 0 -and @(Get-Process VibePlayer).Count -eq 1)
 Cerrar $p
 
 if ($Actualizar) {
