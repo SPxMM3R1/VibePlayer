@@ -108,19 +108,24 @@ fn main() {
     for i in 0..5 { click(true, Act::Boost(i)); }
     ok("mejoras apagadas", prop("inverse-tone-mapping") == "no" && prop("interpolation") == "no" && prop("glsl-shaders").is_empty() && prop("gamma").starts_with('0') && prop("af").is_empty(), "");
     click(true, Act::Boosts);
-    ok("volumen con el ratón", click(true, Act::Sound) && click(true, Act::Volume) && is!(|a| a.player.volume == 50.0), app::with(|a| a.player.volume));
-    app::with(|a| a.player.set_volume(0.0)); click(true, Act::Sound);
+    ok("volumen con el ratón", click(true, Act::Volume) && is!(|a| a.player.volume == 50.0), app::with(|a| a.player.volume));
+    app::with(|a| a.player.set_volume(0.0));
+    ok("silencio con el ratón", click(true, Act::Mute) && is!(|a| a.player.muted) && click(true, Act::Mute) && is!(|a| !a.player.muted), "");
+    ok("los subtítulos suben sobre los controles", prop("sub-margin-y").parse::<f32>().is_ok_and(|v| v > 124.0), prop("sub-margin-y"));
     ok("información", click(true, Act::Info) && is!(|a| a.info.as_ref().is_some_and(|i| i.len() == 5)), app::with(|a| a.info.clone().unwrap_or_default().join(" | "))); click(true, Act::Info);
     // El cursor sale del panel: sobre él, los controles no se ocultan.
     app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 200) });
     ok("el panel se oculta", wait(4000, |a| !a.panel), "");
+    app::pump(100); ok("los subtítulos bajan", prop("sub-margin-y").starts_with("14"), prop("sub-margin-y"));
 
     key(VK_APPS, false);
     ok("menú", is!(|a| a.popups.len() == 1), app::with(|a| a.popups[0].items.iter().map(|i| format!("{}{}", i.label, if i.on { "" } else { "-" })).collect::<Vec<_>>().join("/")));
     for _ in 0..5 { key(VK_DOWN, false) } key(VK_RIGHT, false);
     ok("submenú con el teclado", is!(|a| a.popups.len() == 2), "");
     key(VK_ESCAPE, false); key(VK_ESCAPE, false); ok("menú cerrado", is!(|a| a.popups.is_empty()), "");
-    key(VK_L, false); ok("lista abre", is!(|a| a.list.is_some()), ""); key(VK_L, false); ok("lista cierra", is!(|a| a.list.is_none()), "");
+    key(VK_L, false); ok("lista abre", is!(|a| a.list.is_some()), "");
+    let inside = app::with(|a| { let (l, m) = (win::window_rect(a.list.as_ref().unwrap().w.h), win::window_rect(a.main.h)); (l.left > m.left && l.right < m.right && l.top > m.top && l.bottom < m.bottom, l) });
+    ok("la lista flota dentro de la ventana", inside.0, format!("{:?}", inside.1)); key(VK_L, false); ok("lista cierra", is!(|a| a.list.is_none()), "");
 
     key(VK_S, true); ok("configuración abre", is!(|a| a.config.is_some()), "");
     ok("casilla", click(false, Act::Row(1, 1)) && is!(|a| a.player.settings.auto_next), "");
@@ -155,13 +160,42 @@ fn main() {
     app::with(|a| a.fullscreen()); app::pump(300); ok("pantalla completa", size() == (full.right - full.left, full.bottom - full.top), format!("{:?}", size()));
     app::with(|a| a.fullscreen()); app::pump(300); ok("vuelve al tamaño", size() == old, format!("{:?}", size()));
     app::with(|a| a.maximize()); app::pump(500);
-    let work = app::with(|a| win::monitor(a.main.h).1); ok("maximizar respeta la barra de tareas", size().1 + 28 <= work.bottom - work.top && size().0 == work.right - work.left, format!("{:?}", size()));
+    let work = app::with(|a| win::monitor(a.main.h).1); ok("maximizar respeta la barra de tareas", size().1 <= work.bottom - work.top && size().0 == work.right - work.left, format!("{:?}", size()));
     app::with(|a| a.maximize()); app::pump(500); ok("restaurar", size() == old, format!("{:?}", size()));
 
-    ok("abre con el tamaño guardado", old == (1000, 580), format!("{old:?}"));
+    ok("abre con el tamaño guardado", old == (1000, 563), format!("{old:?}"));
     let main = app::with(|a| a.main.h);
     unsafe { let _ = SetWindowPos(main, None, 0, 0, 1100, 700, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); SendMessageW(main, WM_EXITSIZEMOVE, WPARAM(0), LPARAM(0)); }
-    app::pump(200); let s = Settings::load(); ok("guarda el tamaño nuevo", (s.window_width, s.window_height, s.maximized) == (1100.0, 700.0, false), format!("{} × {}", s.window_width, s.window_height));
+    app::pump(200); let s = Settings::load(); ok("guarda el tamaño nuevo", (s.window_width, s.window_height, s.maximized) == (1100.0, 619.0, false), format!("{} × {}", s.window_width, s.window_height));
+
+    // Cada borde y esquina, con un arrastre que rompería la proporción.
+    let mut bad = vec![];
+    for edge in 1..=8usize {
+        for (dx, dy) in [(-150, 40), (170, -30), (-900, -900), (6000, 6000)] {
+            let from = win::window_rect(main); let mut a = from;
+            if matches!(edge, 1 | 4 | 7) { a.left -= dx } else if matches!(edge, 2 | 5 | 8) { a.right += dx }
+            if matches!(edge, 3..=5) { a.top -= dy } else if matches!(edge, 6..=8) { a.bottom += dy }
+            unsafe { SendMessageW(main, WM_SIZING, WPARAM(edge), LPARAM(&mut a as *mut _ as _)); }
+            let (w, h) = (a.right - a.left, a.bottom - a.top);
+            let still = (if matches!(edge, 1 | 4 | 7) { a.right == from.right } else { a.left == from.left }) && (if matches!(edge, 3..=5) { a.bottom == from.bottom } else { a.top == from.top });
+            if (h as f32 - w as f32 * 9.0 / 16.0).abs() > 0.51 || w < 680 || h > work.bottom - work.top || !still { bad.push((edge, dx, w, h)) }
+        }
+    }
+    ok("arrastrar un borde mantiene 16:9", bad.is_empty(), format!("{bad:?}"));
+    let half = |w, h| { unsafe { let _ = SetWindowPos(main, None, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); } app::pump(200); size() };
+    let (a, b) = (half(1280, 1392), half(1600, 500));
+    ok("acoplar mantiene 16:9", a == (1280, 720) && b == (889, 500), format!("{a:?} {b:?}"));
+    // En la ventana más pequeña quedan los botones básicos y ninguno se sale ni se encima.
+    half(600, 300); app::with(|a| { a.show_panel(); a.repaint() }); app::pump(200);
+    let hits: Vec<_> = app::with(|a| a.over.hits.iter().filter(|h| h.1 != Act::Nothing).map(|h| (h.1, h.0)).collect());
+    let clash = |hits: &[(Act, vibeplayer::gfx::R)], w: f32| hits.iter().enumerate().filter(|(i, (_, a))| a.x < 20.0 || a.x + a.w > w - 20.0 || hits[..*i].iter().any(|(_, b)| a.x + 0.1 < b.x + b.w && b.x + 0.1 < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h)).map(|h| h.1.0).collect::<Vec<_>>();
+    ok("ventana mínima", size() == (680, 383) && clash(&hits, 680.0).is_empty() && [Act::Play, Act::Prev, Act::Next, Act::List, Act::Sound, Act::Min, Act::Max, Act::Close].iter().all(|a| hits.iter().any(|h| h.0 == *a)), format!("{:?}", clash(&hits, 680.0)));
+    ok("volumen en la ventana mínima", click(true, Act::Sound) && click(true, Act::Volume) && is!(|a| a.player.volume == 50.0), ""); click(true, Act::Sound);
+    app::with(|a| a.player.set_volume(0.0));
+    let mut bad = vec![];
+    for w in (680..1900).step_by(61) { let (w, _) = half(w, 9999); app::with(|a| { a.show_panel(); a.repaint() }); app::pump(30); let hits: Vec<_> = app::with(|a| a.over.hits.iter().filter(|h| h.1 != Act::Nothing).map(|h| (h.1, h.0)).collect()); let c = clash(&hits, w as f32); if !c.is_empty() { bad.push((w, c)) } }
+    ok("los controles caben en cualquier ancho", bad.is_empty(), format!("{bad:?}"));
+    half(1100, 619);
 
     use vibeplayer::assoc;
     assoc::register(&["avi".into()]); // estado previo: AVI ya era de VibePlayer
@@ -184,13 +218,18 @@ fn main() {
         };
         let (off, on) = (lost(false), lost(true));
         ok("fluido con HDR automático", on <= off + 2.0, format!("perdidos en 4 s: {off} sin HDR, {on} con HDR"));
-        app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 100); a.act(Act::Boosts); a.act(Act::Info) }); app::pump(500); shot(main, &out.join("r2.bmp"));
-        app::with(|a| { a.act(Act::Boosts); a.act(Act::Info); a.menu(Some((330.0, 20.0))) }); app::pump(500); shot(main, &out.join("r4.bmp")); app::with(|a| a.close_popups(0));
-        app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, 480, 200) }); ok("panel oculto a la vista", wait(4000, |a| !a.panel), ""); app::pump(200); shot(main, &out.join("r3.bmp"));
-        key(VK_S, true); click(false, Act::Tab(1)); click(false, Act::Row(0, 1)); app::pump(400); let c = app::with(|a| a.config.as_ref().unwrap().w.h); shot(c, &out.join("r5.bmp")); key(VK_ESCAPE, false); click(false, Act::Tab(4)); app::pump(300); shot(c, &out.join("r7.bmp")); click(false, Act::Cancel);
-        key(VK_L, false); app::pump(300); let l = app::with(|a| a.list.as_ref().unwrap().w.h);
-        unsafe { let _ = SetWindowPos(l, HWND_TOP, 300, 170, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); } app::pump(300); shot(main, &out.join("r6.bmp")); key(VK_L, false);
-        app::with(|a| { a.update = vibeplayer::update::Status::Available("9.9.9".into()); a.act(Act::Stop); a.main_dirty() }); app::pump(500); shot(main, &out.join("r1.bmp")); go(-20000);
+        let save = |h, n: &str| { app::pump(450); shot(h, &out.join(format!("{n}.bmp"))) };
+        let to = |x, y| app::with(|a| { let h = a.over.h.0 as isize; a.mouse(h, Mouse::Move, x, y) });
+        to(480, 100); save(main, "a-video");
+        app::with(|a| { a.act(Act::Boosts); a.act(Act::Info) }); save(main, "b-mejoras");
+        app::with(|a| { a.act(Act::Boosts); a.act(Act::Info); a.menu(Some((330.0, 20.0))) }); for _ in 0..7 { key(VK_DOWN, false) } key(VK_RIGHT, false); save(main, "c-menu"); app::with(|a| a.close_popups(0));
+        to(480, 200); ok("panel oculto a la vista", wait(4000, |a| !a.panel), ""); save(main, "d-oculto");
+        key(VK_S, true); let c = app::with(|a| a.config.as_ref().unwrap().w.h);
+        for i in 0..5 { click(false, Act::Tab(i)); save(c, &format!("e-config{i}")); }
+        click(false, Act::Tab(1)); click(false, Act::Row(0, 1)); save(c, "f-desplegable"); key(VK_ESCAPE, false); click(false, Act::Cancel);
+        key(VK_L, false); save(main, "g-lista");
+        half(680, 383); app::with(|a| a.show_panel()); save(main, "h-minima"); key(VK_L, false); half(1100, 619);
+        app::with(|a| { a.update = vibeplayer::update::Status::Available("9.9.9".into()); a.act(Act::Stop); a.repaint() }); save(main, "i-inicio"); go(-20000);
     }
     app::with(|a| a.player.open(vec![d.join("malo.mp4").to_string_lossy().into()]));
     ok("archivo inválido", wait(3000, |a| !a.player.loaded && matches!(a.osd, Some(Notice::Text(_)))), app::with(|a| format!("{:?}", a.osd)));

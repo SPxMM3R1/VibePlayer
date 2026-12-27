@@ -75,7 +75,7 @@ impl Player {
         if let Some(i) = self.index { self.go(i) }
     }
 
-    fn set(&self, k: &str, v: &str) { if let Some(m) = &self.mpv { m.set(k, v); } }
+    pub(crate) fn set(&self, k: &str, v: &str) { if let Some(m) = &self.mpv { m.set(k, v); } }
     fn flag(&self, k: &str, v: bool) { if let Some(m) = &self.mpv { m.flag(k, v); } }
     fn cmd(&self, a: &[&str]) -> i32 { self.mpv.as_ref().map_or(-1, |m| m.command(a)) }
     pub fn current(&self) -> Option<&str> { self.items.get(self.index?).map(|s| s.as_str()) }

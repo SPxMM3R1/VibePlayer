@@ -2,33 +2,31 @@
 //!
 //! Los mensajes de Windows se convierten en eventos y pasan por una cola: así el estado nunca se toca
 //! dos veces a la vez, aunque Windows llame a la ventana mientras se está atendiendo otro evento.
-use crate::{assoc, gfx::*, mpv::{Mpv, Msg}, player::{self, Notice, Player}, settings::{self, Settings}, update::{self, Status}, win::{self, Ask, Backdrop}};
-use std::{cell::{Cell, RefCell}, collections::VecDeque, sync::Mutex};
+use crate::{assoc, gfx::*, glass::{Glass, Pane}, mpv::{Mpv, Msg}, player::{self, Notice, Player}, settings::{self, Settings}, update::{self, Status}, win::{self, Ask, Backdrop}};
+use std::{cell::{Cell, RefCell}, collections::{HashMap, VecDeque}, sync::Mutex};
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::{DataExchange::COPYDATASTRUCT, Com::{CoInitializeEx, COINIT_APARTMENTTHREADED}, LibraryLoader::GetModuleHandleW, Threading::*};
+use windows::Win32::System::{DataExchange::COPYDATASTRUCT, Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED}, LibraryLoader::GetModuleHandleW, Threading::*};
 use windows::Win32::UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*};
 
-const TITLE: f32 = 28.0;
-const PANEL: f32 = 88.0;
-const ACCENT: u32 = 0xFFF4386B;
-const TAB: u32 = 0xFFE5265B;
-const INK: u32 = 0xFFF3F5F7;
-const SOFT: u32 = 0xFFC3CED6;
-const DIM: u32 = 0xFF8D9BA6;
-const HEAD: u32 = 0xFFFF4F7B;
-const GLASS: u32 = 0xA6141D26;
+/// Separación entre las piezas flotantes y el borde de la ventana.
+const EDGE: f32 = 20.0;
+const PANEL: f32 = 104.0;
+/// Alto que ocupan los controles al pie de la ventana.
+const BELOW: f32 = PANEL + EDGE;
+const LIST_HEAD: f32 = 52.0;
+const LIST_ROW: f32 = 40.0;
+/// Margen interior de los menús.
+const POP: f32 = 7.0;
+const ACCENT: u32 = 0xFFF5386A;
+const ROSE: u32 = 0xFFFF7A9C;
+const INK: u32 = 0xFFF5F4F7;
+const SOFT: u32 = 0xFFC3BFCB;
+const LINE: u32 = 0x26FFFFFF;
+const GLASS: u32 = 0xB3211D28;
 
-const PLAY: &str = "M8 4.5L23 14L8 23.5Z";
-const PAUSE: &str = "M7 5H12V23H7ZM16 5H21V23H16Z";
-const SHOT: &str = "M3 7H9L11 4H17L19 7H25V23H3ZM14 9.5A5.5 5.5 0 1 0 14 20.5A5.5 5.5 0 1 0 14 9.5Z";
-const LOGO: &str = "M4 3L20 12L4 21Z";
-const CROSS: &str = "M4 4L18 18M18 4L4 18";
-const PLUS: &str = "M11 3V19M3 11H19";
-const GEAR: &str = "M10 1H14L14.7 4.2L17.2 5.2L20 3.6L22.4 7L20.2 9.3V12L22.8 14L21 17.5L17.8 17.2L15.6 19L15 22.5H10.5L9 19.3L6.7 18L3.5 19L1.5 15.5L3.9 13V10.5L1.3 8.2L3.3 4.8L6.6 5.4L9 4ZM12 8A4 4 0 1 0 12 16A4 4 0 1 0 12 8Z";
-const TABS: [(&str, &str); 5] = [("General", GEAR), ("Vídeo", "M1 4H23V20H1ZM7 6V18H17V6ZM3 6V8H5V6ZM3 11V13H5V11ZM3 16V18H5V16ZM19 6V8H21V6ZM19 11V13H21V11ZM19 16V18H21V16Z"),
-    ("Audio", "M2 8H7L14 2V22L7 16H2ZM17 7H19V17H17Z"), ("Subtítulos", "M2 3H22V16H17V21L11 16H2Z"), ("Archivos", "M2 4H10L12 7H22V20H2ZM10 10V17L16 13.5Z")];
+const TABS: [(&str, char); 5] = [("General", '\u{E713}'), ("Vídeo", '\u{E714}'), ("Audio", '\u{E767}'), ("Subtítulos", '\u{E7F0}'), ("Archivos", '\u{E8B7}')];
 
 // ---------------------------------------------------------------- eventos
 
@@ -37,7 +35,7 @@ pub enum Mouse { Move, Down, Up, Double, Right }
 
 pub enum Ev {
     Key(isize, u16), Mouse(isize, Mouse, i32, i32), Wheel(isize, f32), Leave(isize), Timer(usize), Layout, Resized(isize), Paint(isize),
-    Drop(isize, Vec<String>), Engine(std::result::Result<Mpv, String>), Mpv(Msg), Asked(Ask, Vec<String>), Close(isize), Inactive, Scale(isize, f32), Update(Status), Sized, Focus(isize), Launched(Vec<String>),
+    Drop(isize, Vec<String>), Engine(std::result::Result<Mpv, String>), Mpv(Msg), Asked(Ask, Vec<String>), Close(isize), Inactive, Scale(isize, f32), Update(Status), Sized, Focus(isize), Launched(Vec<String>), Length(String, f64),
 }
 
 thread_local! {
@@ -47,10 +45,7 @@ thread_local! {
     // Datos que hay que contestar a Windows en el acto, sin pasar por la cola.
     static MAIN: Cell<isize> = const { Cell::new(0) };
     static OVERLAY: Cell<isize> = const { Cell::new(0) };
-    static LIST: Cell<isize> = const { Cell::new(0) };
     static CONFIG: Cell<isize> = const { Cell::new(0) };
-    /// Ancho de los botones de la barra de título; lo demás sirve para mover la ventana.
-    static BUTTONS: Cell<f32> = const { Cell::new(126.0) };
     static FULL: Cell<bool> = const { Cell::new(false) };
     static CURSOR: Cell<Option<PCWSTR>> = const { Cell::new(Some(IDC_ARROW)) };
 }
@@ -85,10 +80,30 @@ pub fn with<T>(f: impl FnOnce(&mut App) -> T) -> T { let t = APP.with(|a| f(a.bo
 
 fn xy(l: LPARAM) -> (i32, i32) { ((l.0 & 0xFFFF) as i16 as i32, ((l.0 >> 16) & 0xFFFF) as i16 as i32) }
 
+const MIN_WIDTH: f32 = 680.0;
+/// Alto 16:9 para un ancho dado.
+fn height_for(w: i32) -> i32 { (w as f32 * 9.0 / 16.0).round() as i32 }
+/// El mayor ancho con proporción 16:9 que cabe en ese espacio.
+fn fit_width(w: i32, h: i32, k: f32) -> i32 {
+    if (height_for(w) - h).abs() <= 1 { return w }
+    w.min((h as f32 * 16.0 / 9.0).round() as i32).max((MIN_WIDTH * k) as i32)
+}
+/// Ajusta el rectángulo mientras se arrastra un borde; el lado opuesto no se mueve.
+fn keep_ratio(a: &mut RECT, edge: u32, k: f32, work: RECT) {
+    let (left, top) = (matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT), matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT));
+    let (w, h) = (a.right - a.left, a.bottom - a.top);
+    let from_height = (h as f32 * 16.0 / 9.0).round() as i32;
+    let w = match edge { WMSZ_LEFT | WMSZ_RIGHT => w, WMSZ_TOP | WMSZ_BOTTOM => from_height, _ => w.max(from_height) };
+    let w = w.min(fit_width(work.right - work.left, work.bottom - work.top, k)).max((MIN_WIDTH * k) as i32);
+    let h = height_for(w);
+    if left { a.left = a.right - w } else { a.right = a.left + w }
+    if top { a.top = a.bottom - h } else { a.bottom = a.top + h }
+}
+
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let me = id(h);
     let def = || DefWindowProcW(h, msg, wp, lp);
-    let (main, over, list, config) = (MAIN.get() == me, OVERLAY.get() == me, LIST.get() == me, CONFIG.get() == me);
+    let (main, over, config) = (MAIN.get() == me, OVERLAY.get() == me, CONFIG.get() == me);
     match msg {
         WM_NCCALCSIZE if wp.0 != 0 => {
             if main && IsZoomed(h).as_bool() && !FULL.get() { *(lp.0 as *mut RECT) = win::monitor(h).1 }
@@ -98,24 +113,38 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let k = GetDpiForWindow(h) as f32 / 96.0;
             let (r, (sx, sy)) = (win::window_rect(h), xy(lp));
             let (x, y, ww, hh) = ((sx - r.left) as f32 / k, (sy - r.top) as f32 / k, (r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k);
-            if (main || list) && !IsZoomed(h).as_bool() && !FULL.get() {
+            if main && !IsZoomed(h).as_bool() && !FULL.get() {
                 const M: f32 = 6.0;
-                let (l, rr, t, b) = (x < M, x >= ww - M, y < if main { 4.0 } else { M }, y >= hh - M);
+                let (l, rr, t, b) = (x < M, x >= ww - M, y < M, y >= hh - M);
                 let hit = match (l, rr, t, b) { (true, _, true, _) => HTTOPLEFT, (_, true, true, _) => HTTOPRIGHT, (true, _, _, true) => HTBOTTOMLEFT, (_, true, _, true) => HTBOTTOMRIGHT,
                     (true, ..) => HTLEFT, (_, true, ..) => HTRIGHT, (_, _, true, _) => HTTOP, (.., true) => HTBOTTOM, _ => HTCLIENT };
                 if hit != HTCLIENT { return LRESULT(hit as _) }
             }
-            let (head, buttons) = if main { (if FULL.get() { 0.0 } else { TITLE }, BUTTONS.get()) } else if list { (34.0, 80.0) } else if config { (36.0, 46.0) } else { (0.0, 0.0) };
-            return LRESULT(if y < head && x < ww - buttons { HTCAPTION } else { HTCLIENT } as _);
+            return LRESULT(if config && y < 56.0 && x < ww - 64.0 { HTCAPTION } else { HTCLIENT } as _);
         }
-        WM_GETMINMAXINFO if main || list => {
+        WM_GETMINMAXINFO if main => {
             let k = GetDpiForWindow(h) as f32 / 96.0;
             let m = &mut *(lp.0 as *mut MINMAXINFO);
-            let (a, b) = if main { (680.0, 400.0) } else { (260.0, 200.0) };
-            m.ptMinTrackSize = POINT { x: (a * k) as i32, y: (b * k) as i32 };
+            let w = (MIN_WIDTH * k) as i32;
+            m.ptMinTrackSize = POINT { x: w, y: height_for(w) };
             return LRESULT(0);
         }
-        // Mantiene encendidos Mica y el acrílico aunque la ventana no tenga el foco.
+        WM_SIZING if main => {
+            keep_ratio(&mut *(lp.0 as *mut RECT), wp.0 as u32, GetDpiForWindow(h) as f32 / 96.0, win::monitor(h).1);
+            return LRESULT(1);
+        }
+        // Cubre lo que no pasa por arrastrar un borde, como acoplar la ventana a un lado de la pantalla.
+        WM_WINDOWPOSCHANGING if main => {
+            let r = def();
+            let p = &mut *(lp.0 as *mut WINDOWPOS);
+            if p.flags.0 & SWP_NOSIZE.0 == 0 && !FULL.get() && !IsZoomed(h).as_bool() && !IsIconic(h).as_bool() {
+                let k = GetDpiForWindow(h) as f32 / 96.0;
+                p.cx = fit_width(p.cx, p.cy, k);
+                p.cy = height_for(p.cx);
+            }
+            return r;
+        }
+        // Mantiene encendido Mica aunque la ventana no tenga el foco.
         WM_NCACTIVATE => return DefWindowProcW(h, msg, WPARAM(1), LPARAM(-1)),
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => { let _ = ValidateRect(h, None); send(Ev::Paint(me)); return LRESULT(0) }
@@ -124,7 +153,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             return LRESULT(1);
         }
         // El teclado se queda en la ventana principal: ni los controles ni los menús toman el foco.
-        WM_MOUSEACTIVATE if !(main || list || config) => return LRESULT(MA_NOACTIVATE as _),
+        WM_MOUSEACTIVATE if !(main || config) => return LRESULT(MA_NOACTIVATE as _),
         WM_ACTIVATE if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE => { send(Ev::Inactive); return def() }
         WM_NCLBUTTONDOWN => { send(Ev::Inactive); return def() }
         WM_KEYDOWN => { send(Ev::Key(me, wp.0 as u16)); return LRESULT(0) }
@@ -171,16 +200,21 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 /// Lo que hace una zona sensible al ratón.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
-    Nothing, Min, Max, Close, Update,
+    Nothing, Name, Min, Max, Close, Update,
     Play, Stop, Prev, Next, Frame, List, Boosts, Loop, Sound, Info, Shot, Subs, Mute, Seek, Volume, Boost(usize),
     ListAdd, ListClose, ListRow(usize),
     Tab(usize), Row(usize, usize), Slide(usize, usize), Zero(usize, usize), Ext(usize), AllExt, Associate, Accept, Cancel,
 }
-impl Act { fn slider(self) -> bool { matches!(self, Act::Seek | Act::Volume | Act::Slide(..)) } }
+impl Act {
+    /// Zonas del panel que no son un botón: sirven para mover la ventana.
+    fn still(self) -> bool { matches!(self, Act::Nothing | Act::Name) }
+    fn slider(self) -> bool { matches!(self, Act::Seek | Act::Volume | Act::Slide(..)) }
+}
 
-pub struct Win { pub h: HWND, surf: Option<Surface>, pub hits: Vec<(R, Act)>, hover: Option<Act>, pressed: Option<Act>, scale: f32, dirty: bool, mouse: (f32, f32) }
+/// `pane` es el vidrio de la ventana, si lo tiene, y `radius` el de sus esquinas.
+pub struct Win { pub h: HWND, surf: Option<Surface>, pane: Option<Pane>, radius: f32, above: bool, pub hits: Vec<(R, Act)>, hover: Option<Act>, pressed: Option<Act>, scale: f32, dirty: bool, mouse: (f32, f32) }
 impl Win {
-    fn new(h: HWND) -> Win { Win { h, surf: None, hits: vec![], hover: None, pressed: None, scale: unsafe { GetDpiForWindow(h) } as f32 / 96.0, dirty: true, mouse: (0.0, 0.0) } }
+    fn new(h: HWND) -> Win { Win { h, surf: None, pane: None, radius: 0.0, above: true, hits: vec![], hover: None, pressed: None, scale: unsafe { GetDpiForWindow(h) } as f32 / 96.0, dirty: true, mouse: (0.0, 0.0) } }
     fn size(&self) -> (f32, f32) { let (a, b) = win::client(self.h); (a as f32 / self.scale, b as f32 / self.scale) }
     fn at(&self, x: f32, y: f32) -> Option<(R, Act)> { self.hits.iter().rev().find(|(r, _)| r.has(x, y)).copied() }
     fn paint(&mut self, g: &Gfx, f: impl FnOnce(&Gfx, f32, f32, Option<Act>) -> Vec<(R, Act)>) -> bool {
@@ -188,7 +222,8 @@ impl Win {
         let (pw, ph) = win::client(self.h);
         if pw <= 0 || ph <= 0 { return true }
         let size = (pw as u32, ph as u32);
-        if self.surf.is_none() { self.surf = g.surface(self.h, size).ok(); }
+        if self.surf.is_none() { self.surf = g.surface(self.h, size, self.above).ok(); }
+        if let Some(p) = &self.pane { p.shape(pw as f32, ph as f32, self.radius * self.scale) }
         let Some(s) = self.surf.as_mut() else { return false };
         let (scale, hover) = (self.scale, self.hover);
         let mut hits = vec![];
@@ -199,21 +234,18 @@ impl Win {
 }
 
 #[derive(Clone)]
-pub enum Cmd { None, Open, Toggle, Stop, Prev, Next, Chapter(usize), Track(String, String), LoadSub, Info, Full, Rotate, Config, Exit, Pick(usize, usize, String) }
+pub enum Cmd { None, Open, Toggle, Stop, Prev, Next, Chapter(usize), Track(String, String), LoadSub, Info, Full, Rotate, Config, Exit, Do(Act), Pick(usize, usize, String) }
 #[derive(Clone)]
 pub struct Item { pub label: String, key: &'static str, pub on: bool, checked: bool, line: bool, cmd: Cmd, pub sub: Vec<Item> }
 fn item(label: &str, key: &'static str, on: bool, cmd: Cmd) -> Item { Item { label: label.into(), key, on, checked: false, line: false, cmd, sub: vec![] } }
 fn line() -> Item { Item { line: true, on: false, ..item("", "", false, Cmd::None) } }
 fn group(label: &str, sub: Vec<Item>) -> Item { Item { sub: sub.clone(), ..item(label, "", !sub.is_empty(), Cmd::None) } }
 
-pub struct Popup { pub w: Win, pub items: Vec<Item>, sel: Option<usize>, scroll: f32, combo: bool }
+pub struct Popup { pub w: Win, pub items: Vec<Item>, sel: Option<usize>, scroll: f32 }
 impl Popup {
-    fn height(i: &Item, combo: bool) -> f32 { if i.line { 5.0 } else if combo { 26.0 } else { 24.0 } }
-    fn total(items: &[Item], combo: bool) -> f32 { items.iter().map(|i| Self::height(i, combo)).sum::<f32>() + if combo { 0.0 } else { 8.0 } }
-    fn row(&self, n: usize) -> R {
-        let y: f32 = self.items[..n].iter().map(|i| Self::height(i, self.combo)).sum();
-        r(0.0, y + if self.combo { 0.0 } else { 4.0 } - self.scroll, self.w.size().0, Self::height(&self.items[n], self.combo))
-    }
+    fn height(i: &Item) -> f32 { if i.line { 9.0 } else { 28.0 } }
+    fn total(items: &[Item]) -> f32 { items.iter().map(Self::height).sum::<f32>() + 2.0 * POP }
+    fn row(&self, n: usize) -> R { popup_rows(self, self.w.size().0)[n] }
     fn find(&self, y: f32) -> Option<usize> { (0..self.items.len()).find(|n| { let a = self.row(*n); y >= a.y && y < a.y + a.h }).filter(|n| self.items[*n].on) }
 }
 
@@ -225,25 +257,25 @@ enum Row { Head(&'static str), Check(&'static str, Get<bool>), Pick(&'static str
 fn page(tab: usize) -> [Vec<Row>; 2] {
     use Row::*;
     match tab {
-        0 => [vec![Head("Apariencia"), Pick("Fuente de la aplicación:", settings::FONTS.to_vec(), |s| &mut s.ui_font), Head("Configuración general"),
+        0 => [vec![Head("Apariencia"), Pick("Fuente de la aplicación", settings::FONTS.to_vec(), |s| &mut s.ui_font), Head("Configuración general"),
                 Check("Siempre visible", |s| &mut s.on_top), Check("Iniciar la aplicación en pantalla completa", |s| &mut s.app_fullscreen), Head("Capturar fotograma"), Folder],
             vec![Head("Reproducir"), Check("Pasar solo al siguiente video", |s| &mut s.auto_next), Check("Reanudar donde quedó", |s| &mut s.resume),
                 Check("Iniciar la reproducción en pantalla completa", |s| &mut s.play_fullscreen), Check("Búsqueda exacta (más lenta)", |s| &mut s.exact_seek),
-                Pick("Paso para adelantar:", vec!["5 s", "10 s", "30 s"], |s| &mut s.step),
+                Pick("Paso para adelantar", vec!["5 s", "10 s", "30 s"], |s| &mut s.step),
                 Head("Actualizaciones"), Check("Actualizar al cerrar la aplicación", |s| &mut s.auto_update), Update]],
-        1 => [vec![Head("Aceleración de hardware"), Pick("Decodificador:", player::DECODERS.iter().map(|d| d.0).collect(), |s| &mut s.decoder), Head("Desentrelazar"), Pick("Modo:", vec!["Auto", "Desactivar"], |s| &mut s.deinterlace)],
-            vec![Head("Proyección"), Pick("Formato de imagen:", vec!["Original", "16:9", "4:3", "2.35:1"], |s| &mut s.aspect), Head("HDR"), Check("Llevar videos normales a HDR", |s| &mut s.auto_hdr)]],
-        2 => [vec![Head("Configuración general"), Pick("Altavoces:", vec!["Automático", "Estéreo", "5.1", "7.1"], |s| &mut s.channels), Check("Enviar audio original por HDMI o S/PDIF", |s| &mut s.bitstream)],
+        1 => [vec![Head("Aceleración de hardware"), Pick("Decodificador", player::DECODERS.iter().map(|d| d.0).collect(), |s| &mut s.decoder), Head("Desentrelazar"), Pick("Modo", vec!["Auto", "Desactivar"], |s| &mut s.deinterlace)],
+            vec![Head("Proyección"), Pick("Formato de imagen", vec!["Original", "16:9", "4:3", "2.35:1"], |s| &mut s.aspect), Head("HDR"), Check("Llevar videos normales a HDR", |s| &mut s.auto_hdr)]],
+        2 => [vec![Head("Configuración general"), Pick("Altavoces", vec!["Automático", "Estéreo", "5.1", "7.1"], |s| &mut s.channels), Check("Enviar audio original por HDMI o S/PDIF", |s| &mut s.bitstream)],
             vec![Head("Sincronización de labios"), Delay(|s| &mut s.audio_delay)]],
         4 => [vec![Head("Videos que abrirá VibePlayer"), Types],
-            vec![Head("Aplicación predeterminada"), Associate, Note("Windows pide que lo confirmes tú: el botón registra los formatos"),
-                Note("marcados y abre su página. Allí pulsa «Establecer"), Note("predeterminado» o elige VibePlayer en cada formato."), Note("En rojo, los que ya se abren con VibePlayer.")]],
+            vec![Head("Aplicación predeterminada"), Note("Windows pide que lo confirmes tú: el botón registra los"), Note("formatos marcados y abre su página. Allí pulsa «Establecer"),
+                Note("predeterminado» o elige VibePlayer en cada formato."), Associate]],
         _ => {
             let mut fonts = vec!["Agency FB"];
             fonts.extend(settings::FONTS.iter().filter(|f| !f.contains("WinUI")));
             fonts.extend(["Segoe UI", "Bahnschrift", "Arial", "Verdana"]);
-            [vec![Head("Opciones de subtítulos"), Pick("Fuente:", fonts, |s| &mut s.sub_font), Pick("Tamaño de fuente:", vec!["Pequeño", "Normal", "Grande"], |s| &mut s.sub_size),
-                Pick("Color de fuente:", vec!["Amarillo", "Blanco", "Celeste"], |s| &mut s.sub_color), Pick("Codificación:", vec!["Automática", "UTF-8", "Europa occidental"], |s| &mut s.sub_codepage),
+            [vec![Head("Opciones de subtítulos"), Pick("Fuente", fonts, |s| &mut s.sub_font), Pick("Tamaño de fuente", vec!["Pequeño", "Normal", "Grande"], |s| &mut s.sub_size),
+                Pick("Color de fuente", vec!["Amarillo", "Blanco", "Celeste"], |s| &mut s.sub_color), Pick("Codificación", vec!["Automática", "UTF-8", "Europa occidental"], |s| &mut s.sub_codepage),
                 Check("Cargar subtítulos del mismo nombre", |s| &mut s.sub_auto)],
             vec![Head("Sincronización de los subtítulos"), Delay(|s| &mut s.sub_delay)]]
         }
@@ -252,7 +284,7 @@ fn page(tab: usize) -> [Vec<Row>; 2] {
 const BOOSTS: [(&str, Get<bool>); 5] = [("Movimiento más fluido", |s| &mut s.smooth), ("Realce de detalle", |s| &mut s.detail), ("Realce de luz", |s| &mut s.light), ("HDR automático", |s| &mut s.auto_hdr), ("Refuerzo de audio", |s| &mut s.audio_boost)];
 
 pub struct Config { pub w: Win, pub tab: usize, old: Settings, focus: Option<Act> }
-pub struct List { pub w: Win, scroll: f32, sel: Option<usize> }
+pub struct List { pub w: Win, scroll: f32, sel: Option<usize>, at: Option<RECT> }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Open { None, Boosts, Sound }
@@ -268,7 +300,9 @@ pub struct App {
     pub main: Win,
     pub over: Win,
     stage: HWND,
-    glass: [(HWND, R); 5],
+    /// Vidrio de las piezas que dibuja la ventana de controles, con el radio de sus esquinas.
+    glass: Vec<(HWND, R, Option<Pane>, f32)>,
+    blur: Option<Glass>,
     pub list: Option<List>,
     pub config: Option<Config>,
     pub popups: Vec<Popup>,
@@ -288,6 +322,10 @@ pub struct App {
     launched: std::time::Instant,
     /// Formatos que hoy se abren con VibePlayer.
     defaults: Vec<bool>,
+    /// Duración de los videos de la lista; vacía mientras se averigua.
+    lengths: HashMap<String, Option<f64>>,
+    /// Margen de los subtítulos aplicado ahora.
+    lift: i32,
 }
 
 /// Cómo abrir la ventana. Las pruebas la abren sin tomar el foco.
@@ -329,7 +367,8 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
 
         let k = GetDpiForSystem() as f32 / 96.0;
         let work = win::monitor(HWND::default()).1;
-        let (ww, hh) = (((settings.window_width.clamp(680.0, 16000.0) * k).round() as i32).min(work.right - work.left), ((settings.window_height.clamp(400.0, 16000.0) * k).round() as i32).min(work.bottom - work.top));
+        let ww = ((settings.window_width.clamp(MIN_WIDTH, 16000.0) * k).round() as i32).min(fit_width(work.right - work.left, work.bottom - work.top, k));
+        let hh = height_for(ww);
         let (x, y) = opts.at.unwrap_or((work.left + (work.right - work.left - ww) / 2, work.top + (work.bottom - work.top - hh) / 2));
         let a = RECT { left: x, top: y, right: x + ww, bottom: y + hh };
         let main = create(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, FRAME, MAIN_CLASS, "VibePlayer", a, HWND::default()).map_err(e)?;
@@ -337,8 +376,13 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         win::decorate(main, Backdrop::Mica);
         let _ = SetWindowPos(main, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         let stage = create(WINDOW_EX_STYLE(0), WS_CHILD | WS_CLIPCHILDREN | WINDOW_STYLE(4), w!("STATIC"), "", RECT { left: 0, top: 0, right: 10, bottom: 10 }, main).map_err(e)?;
-        let mut glass = [(HWND::default(), R::default()); 5];
-        for g in &mut glass { g.0 = create(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, CLASS, "", RECT::default(), main).map_err(e)?; win::decorate(g.0, Backdrop::Acrylic) }
+        let blur = Glass::new().ok();
+        let mut glass = vec![];
+        for radius in [30.0, 22.0, 22.0, 22.0, 22.0] {
+            let h = create(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, CLASS, "", RECT::default(), main).map_err(e)?;
+            win::decorate(h, Backdrop::None);
+            glass.push((h, R::default(), blur.as_ref().and_then(|b| b.pane(h).ok()), radius));
+        }
         let over = create(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, CLASS, "Controles de VibePlayer", a, main).map_err(e)?;
         OVERLAY.set(id(over));
         win::decorate(over, Backdrop::None);
@@ -348,8 +392,8 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         let (volume, on_top, full, max) = (settings.volume, settings.on_top, settings.app_fullscreen, settings.maximized);
         let mut player = Player::new(settings);
         if !files.is_empty() { player.open(files) }
-        let app = App { gfx, player, main: Win::new(main), over: Win::new(over), stage, glass, list: None, config: None, popups: vec![], panel: true, open: Open::None, info: None, osd: None,
-            tip: None, tip_on: false, down: None, before: Default::default(), opts, placed: Default::default(), update: Status::Idle, restart: false, launched: std::time::Instant::now(), defaults: vec![] };
+        let app = App { gfx, player, main: Win { above: false, ..Win::new(main) }, over: Win::new(over), stage, glass, blur, list: None, config: None, popups: vec![], panel: true, open: Open::None, info: None, osd: None,
+            tip: None, tip_on: false, down: None, before: Default::default(), opts, placed: Default::default(), update: Status::Idle, restart: false, launched: std::time::Instant::now(), defaults: vec![], lengths: HashMap::new(), lift: 0 };
         APP.with(|c| *c.borrow_mut() = Some(app));
         send(Ev::Layout);
         let _ = ShowWindow(main, if opts.activate && max { SW_SHOWMAXIMIZED } else if opts.activate { SW_SHOW } else { SW_SHOWNOACTIVATE });
@@ -418,15 +462,17 @@ pub fn pump(ms: u64) {
 pub fn clock(s: f64) -> String { let t = s.max(0.0) as u64; format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) }
 
 /// Zonas del panel inferior para un ancho y alto dados.
-struct Areas { panel: R, seek: R, boosts: R, sound: R, info: R, osd: R }
+struct Areas { panel: R, seek: R, boosts: R, sound: R, info: R, osd: R, small: bool }
 
 impl App {
     fn areas(&self, w: f32, h: f32) -> Areas {
         let info = self.info.as_ref().map_or(0.0, |l| l.iter().map(|t| self.gfx.text_width(t, 13.0, false)).fold(120.0, f32::max) + 36.0);
         let osd = match &self.osd { Some(Notice::Text(t)) => (self.gfx.text_width(t, 16.0, false) + 40.0).max(132.0), _ => 132.0 };
-        let clock = self.gfx.text_width("0:00:00 / 0:00:00", 12.0, false);
-        Areas { panel: r(0.0, h - PANEL, w, PANEL), seek: r(10.0, h - PANEL, w - clock - 31.0, 30.0), boosts: r(((w - 300.0) / 2.0 - 165.0).max(8.0), h - 98.0 - 244.0, 300.0, 244.0),
-            sound: r(w - 232.0, h - 146.0, 220.0, 48.0), info: r(w - 24.0 - info, 24.0, info, 164.0), osd: r(24.0, 24.0, osd, 64.0) }
+        let time = self.gfx.text_width("0:00:00", 12.5, false) + 14.0;
+        let (pw, y, small) = (w - 2.0 * EDGE, h - BELOW, w < 940.0);
+        let bx = if small { EDGE } else { w / 2.0 - 34.0 - 120.0 + 20.0 - 145.0 };
+        Areas { panel: r(EDGE, y, pw, PANEL), seek: r(EDGE + 22.0 + time, y + 11.0, pw - 44.0 - 2.0 * time, 30.0), boosts: r(bx, (y - 12.0 - 248.0).max(6.0), 290.0, 248.0),
+            sound: r(w - EDGE - 220.0, y - 60.0, 220.0, 48.0), info: r(w - EDGE - info, EDGE, info, 168.0), osd: r(EDGE, EDGE, osd, 64.0), small }
     }
 
     fn busy(&self) -> bool { !self.player.loaded || self.over.pressed.is_some_and(Act::slider) || self.open != Open::None || !self.popups.is_empty() }
@@ -442,6 +488,7 @@ impl App {
             }
             Ev::Timer(t) => self.timer(t),
             Ev::Layout => self.layout(),
+            Ev::Length(f, t) => { self.lengths.insert(f, Some(t)); if let Some(l) = &mut self.list { l.w.dirty = true } }
             Ev::Paint(h) => { if let Some(w) = self.win(h) { w.dirty = true } }
             Ev::Resized(h) => { if let Some(w) = self.win(h) { w.dirty = true } }
             Ev::Scale(h, k) => { if let Some(w) = self.win(h) { w.scale = k; w.dirty = true } if h == id(self.main.h) { self.over.scale = k; self.over.dirty = true } }
@@ -467,7 +514,7 @@ impl App {
                 self.sync();
             }
             Ev::Focus(_) => self.refresh_defaults(),
-            Ev::Update(s) => { self.update = s; self.main.dirty = true; if let Some(c) = &mut self.config { c.w.dirty = true } }
+            Ev::Update(s) => { self.update = s; self.over.dirty = true; if let Some(c) = &mut self.config { c.w.dirty = true } }
             Ev::Close(h) => {
                 if self.config.as_ref().is_some_and(|c| id(c.w.h) == h) { self.close_config(false) }
                 else if self.list.as_ref().is_some_and(|l| id(l.w.h) == h) { self.toggle_list() }
@@ -475,15 +522,15 @@ impl App {
             }
             Ev::Leave(h) => {
                 if let Some(w) = self.win(h) { if w.hover.take().is_some() { w.dirty = true } }
-                if h == id(self.over.h) { self.tip = None; self.tip_on = false; if !self.busy() { self.hide_panel() } }
+                if h == id(self.over.h) { self.tip = None; self.tip_on = false; if !self.busy() && !self.on_list() { self.hide_panel() } }
             }
             Ev::Wheel(_, d) => {
                 if let Some(p) = self.popups.last_mut() {
-                    let max = (Popup::total(&p.items, p.combo) - p.w.size().1).max(0.0);
+                    let max = (Popup::total(&p.items) - p.w.size().1).max(0.0);
                     p.scroll = (p.scroll - d * 60.0).clamp(0.0, max); p.w.dirty = true;
                 } else if self.config.is_some() {}
                 else if let Some(l) = self.list.as_mut().filter(|l| under(l.w.h)) {
-                    let max = (self.player.items.len() as f32 * 36.0 - (l.w.size().1 - 34.0)).max(0.0);
+                    let max = (self.player.items.len() as f32 * LIST_ROW - (l.w.size().1 - LIST_HEAD - 10.0)).max(0.0);
                     l.scroll = (l.scroll - d * 72.0).clamp(0.0, max); l.w.dirty = true;
                 } else { self.step_volume(d.signum() as f64 * 5.0) }
             }
@@ -507,7 +554,7 @@ impl App {
         unsafe {
             let mut b = [0u16; 600];
             let n = GetWindowTextW(self.main.h, &mut b) as usize;
-            if String::from_utf16_lossy(&b[..n]) != text { let _ = SetWindowTextW(self.main.h, &HSTRING::from(text)); self.main.dirty = true; if let Some(l) = &mut self.list { l.w.dirty = true } }
+            if String::from_utf16_lossy(&b[..n]) != text { let _ = SetWindowTextW(self.main.h, &HSTRING::from(text)); self.over.dirty = true; if let Some(l) = &mut self.list { l.w.dirty = true } }
             // Sin video se oculta la superficie negra para que se vea Mica.
             if IsWindowVisible(self.stage).as_bool() != self.player.loaded { let _ = ShowWindow(self.stage, if self.player.loaded { SW_SHOWNA } else { SW_HIDE }); self.over.dirty = true; self.main.dirty = true }
         }
@@ -515,6 +562,7 @@ impl App {
         if let Some(l) = &mut self.list { if l.sel != self.player.index { l.sel = self.player.index; l.w.dirty = true } }
         if let Some(n) = self.player.notice.take() { self.osd = Some(n); self.after(T_OSD, 1200); self.over.dirty = true }
         self.over.dirty |= self.panel;
+        self.find_lengths();
     }
 
     fn after(&self, t: usize, ms: u32) { unsafe { SetTimer(self.main.h, t, ms, None); } }
@@ -522,7 +570,7 @@ impl App {
 
     fn timer(&mut self, t: usize) {
         match t {
-            T_HIDE => { let over_panel = self.over.hover.is_some(); if !over_panel && !self.busy() { self.hide_panel() } }
+            T_HIDE => { let over_panel = self.over.hover.is_some() || self.on_list(); if !over_panel && !self.busy() { self.hide_panel() } }
             T_OSD => { self.stop(t); self.osd = None; self.over.dirty = true }
             T_INFO => if self.info.is_some() { self.info = Some(self.player.details()); self.over.dirty = true },
             T_TIP => { self.stop(t); self.tip_on = self.tip.is_some(); self.over.dirty = true }
@@ -530,6 +578,7 @@ impl App {
         }
     }
 
+    fn on_list(&self) -> bool { self.panel && self.list.as_ref().is_some_and(|l| under(l.w.h)) }
     pub fn show_panel(&mut self) {
         if !self.panel { self.panel = true; self.over.dirty = true }
         if CURSOR.get().is_none() { CURSOR.set(Some(IDC_ARROW)) }
@@ -545,15 +594,14 @@ impl App {
     fn layout(&mut self) {
         unsafe {
             if IsIconic(self.main.h).as_bool() { self.over.dirty = true; return }
-            let title = if FULL.get() { 0 } else { (TITLE * self.main.scale).round() as i32 };
             let (cw, ch) = win::client(self.main.h);
-            let mut o = POINT { x: 0, y: title };
+            let mut o = POINT::default();
             let _ = ClientToScreen(self.main.h, &mut o);
-            let a = RECT { left: o.x, top: o.y, right: o.x + cw, bottom: o.y + (ch - title).max(1) };
+            let a = RECT { left: o.x, top: o.y, right: o.x + cw, bottom: o.y + ch.max(1) };
             if a == self.placed { return }
             let resized = (a.right - a.left, a.bottom - a.top) != (self.placed.right - self.placed.left, self.placed.bottom - self.placed.top);
             self.placed = a;
-            if resized { let _ = SetWindowPos(self.stage, None, 0, title, cw, (ch - title).max(1), SWP_NOZORDER | SWP_NOACTIVATE); }
+            if resized { let _ = SetWindowPos(self.stage, None, 0, 0, cw, ch.max(1), SWP_NOZORDER | SWP_NOACTIVATE); }
             let _ = SetWindowPos(self.over.h, None, a.left, a.top, cw, a.bottom - a.top, SWP_NOZORDER | SWP_NOACTIVATE);
             for g in &mut self.glass { g.1 = r(-1.0, 0.0, 0.0, 0.0) }
             self.main.dirty |= resized;
@@ -561,7 +609,7 @@ impl App {
         }
     }
 
-    /// Una superficie acrílica detrás de cada panel, entre el video y los controles.
+    /// Un vidrio detrás de cada panel, entre el video y los controles.
     fn place_glass(&mut self) {
         let (w, h) = self.over.size();
         let a = self.areas(w, h);
@@ -578,7 +626,29 @@ impl App {
                     SetWindowPos(g.0, self.over.h, self.placed.left + x, self.placed.top + y, ((at.x + at.w) * k).round() as i32 - x, ((at.y + at.h) * k).round() as i32 - y, SWP_SHOWWINDOW | SWP_NOACTIVATE)
                 };
             }
+            if let Some(p) = &g.2 { p.shape((at.w * k).round(), (at.h * k).round(), g.3 * k) }
         }
+        // Con los controles a la vista, los subtítulos suben para no quedar detrás. libmpv mide en 720 líneas.
+        let lift = if self.panel { (BELOW / h.max(1.0) * 720.0) as i32 + 10 } else { 14 };
+        if self.player.mpv.is_some() && lift != self.lift { self.lift = lift; self.player.set("sub-margin-y", &lift.to_string()) }
+        self.place_list(w, h);
+    }
+
+    /// La lista flota sobre los controles, a la derecha, y se oculta con ellos.
+    fn place_list(&mut self, w: f32, h: f32) {
+        let k = self.over.scale;
+        let on = self.panel && unsafe { !IsIconic(self.main.h).as_bool() };
+        let high = (LIST_HEAD + 10.0 + self.player.items.len() as f32 * LIST_ROW).clamp(142.0, 412.0).min(h - BELOW - 24.0);
+        let Some(l) = &mut self.list else { return };
+        let (x, y) = (self.placed.left + ((w - EDGE - 350.0) * k).round() as i32, self.placed.top + ((h - BELOW - 12.0 - high) * k).round() as i32);
+        let at = on.then_some(RECT { left: x, top: y, right: x + (350.0 * k).round() as i32, bottom: y + (high * k).round() as i32 });
+        if l.at == at { return }
+        l.at = at;
+        unsafe { let _ = match at {
+            Some(a) => SetWindowPos(l.w.h, None, a.left, a.top, a.right - a.left, a.bottom - a.top, SWP_SHOWWINDOW | SWP_NOZORDER | SWP_NOACTIVATE),
+            None => SetWindowPos(l.w.h, None, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE),
+        }; }
+        l.w.dirty = true;
     }
 
     // ------------------------------------------------------------ órdenes
@@ -611,7 +681,7 @@ impl App {
                 self.refresh_defaults();
             }
             Act::Accept => self.close_config(true), Act::Cancel => self.close_config(false),
-            Act::Nothing | Act::Seek | Act::Volume | Act::Slide(..) => {}
+            Act::Nothing | Act::Name | Act::Seek | Act::Volume | Act::Slide(..) => {}
         }
         self.over.dirty = true;
         self.sync();
@@ -622,14 +692,14 @@ impl App {
             Cmd::None => {}
             Cmd::Open => self.ask(Ask::Open), Cmd::Toggle => self.player.toggle(), Cmd::Stop => self.player.stop(), Cmd::Prev => self.player.previous(), Cmd::Next => self.player.next(),
             Cmd::Chapter(i) => self.player.chapter(i), Cmd::Track(k, i) => self.player.select(&k, &i), Cmd::LoadSub => self.ask(Ask::Subtitle),
-            Cmd::Info => self.toggle_info(), Cmd::Full => self.fullscreen(), Cmd::Rotate => self.player.rotate(), Cmd::Config => self.open_config(), Cmd::Exit => { self.quit(); return }
+            Cmd::Info => self.toggle_info(), Cmd::Full => self.fullscreen(), Cmd::Rotate => self.player.rotate(), Cmd::Config => self.open_config(), Cmd::Do(a) => self.act(a), Cmd::Exit => { self.quit(); return }
             Cmd::Pick(c, i, v) => { let tab = self.config.as_ref().map_or(0, |c| c.tab); if let Row::Pick(_, _, get) = page(tab)[c][i] { self.edit(|s| *get(s) = v) } }
         }
         self.sync();
     }
 
     fn ask(&mut self, what: Ask) {
-        let owner = match what { Ask::Folder => self.config.as_ref().map(|c| c.w.h), Ask::Add => self.list.as_ref().map(|l| l.w.h), _ => None }.unwrap_or(self.main.h);
+        let owner = match what { Ask::Folder => self.config.as_ref().map(|c| c.w.h), _ => None }.unwrap_or(self.main.h);
         LATER.with(|l| l.borrow_mut().push((owner, what)));
     }
     fn toggle_info(&mut self) {
@@ -667,12 +737,13 @@ impl App {
             }
         }
         self.placed = Default::default();
-        self.main.dirty = true;
+        self.over.dirty = true;
         self.layout();
         self.show_panel();
     }
 
-    pub fn main_dirty(&mut self) { self.main.dirty = true }
+    /// Vuelve a dibujar los controles; se usa en las pruebas.
+    pub fn repaint(&mut self) { self.over.dirty = true }
     fn check_update(&mut self, manual: bool) {
         self.update = Status::Checking;
         let target = id(self.main.h);
@@ -702,11 +773,12 @@ impl App {
         (s.window_width, s.window_height) = ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k);
         s.maximized = p.showCmd == SW_SHOWMAXIMIZED.0 as u32 || (p.showCmd == SW_SHOWMINIMIZED.0 as u32 && p.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0);
     }
-    fn update_text(&self) -> String {
+    /// Estado de las actualizaciones y el botón que le corresponde.
+    fn update_text(&self) -> (String, &'static str) {
         let v = update::version();
         match &self.update {
-            Status::Idle => format!("Versión {v} · Buscar ahora"), Status::Checking => format!("Versión {v} · Buscando…"), Status::Latest => format!("Versión {v} · Estás al día"),
-            Status::Failed => format!("Versión {v} · No se pudo comprobar. Reintentar"), Status::Ready(n, _) => format!("Reiniciar y actualizar a {n}"), Status::Available(n) => format!("Descargar la versión {n}"),
+            Status::Idle => (format!("Versión {v}"), "Buscar ahora"), Status::Checking => (format!("Versión {v} · Buscando…"), ""), Status::Latest => (format!("Versión {v} · Estás al día"), "Buscar ahora"),
+            Status::Failed => (format!("Versión {v} · No se pudo comprobar"), "Reintentar"), Status::Ready(n, _) => (format!("Versión {n} descargada"), "Reiniciar y actualizar"), Status::Available(n) => (format!("Hay una versión nueva: {n}"), "Descargar"),
         }
     }
 
@@ -770,10 +842,11 @@ impl App {
             Mouse::Move => {
                 if w.hover != hit.map(|h| h.1) || hit.is_some_and(|h| h.1.slider()) || slide.is_some() { w.hover = hit.map(|h| h.1); w.dirty = true }
                 if let Some((a, s)) = slide { return self.slide(s, a, x, true) }
+                if is_list && moved { self.show_panel() }
                 if !is_over { return }
                 if moved { self.show_panel(); self.hint(hit) }
                 if self.down.is_none() {
-                    CURSOR.set(Some(match self.edge(x, y) { HTLEFT | HTRIGHT => IDC_SIZEWE, HTBOTTOM => IDC_SIZENS, HTBOTTOMLEFT => IDC_SIZENESW, HTBOTTOMRIGHT => IDC_SIZENWSE, _ => IDC_ARROW }));
+                    CURSOR.set(Some(match self.edge(x, y) { HTLEFT | HTRIGHT => IDC_SIZEWE, HTTOP | HTBOTTOM => IDC_SIZENS, HTBOTTOMLEFT | HTTOPRIGHT => IDC_SIZENESW, HTBOTTOMRIGHT | HTTOPLEFT => IDC_SIZENWSE, _ => IDC_ARROW }));
                 } else if let Some((dx, dy)) = self.down.filter(|_| !FULL.get()) {
                     if (x - dx).abs() + (y - dy).abs() > 5.0 { self.down = None; self.native(HTCAPTION) }
                 }
@@ -784,7 +857,12 @@ impl App {
                     let e = self.edge(x, y);
                     if e != 0 { return self.native(e) }
                 }
-                if let Some((a, act)) = hit {
+                if is_over && hit.is_some_and(|h| h.1.still()) {
+                    // El panel hace de barra de título: se arrastra, y con doble clic se maximiza.
+                    if m == Mouse::Double { self.down = None; return self.maximize() }
+                    self.down = Some((x, y));
+                    unsafe { SetCapture(self.over.h); }
+                } else if let Some((a, act)) = hit {
                     if m == Mouse::Double && is_list { if let Act::ListRow(i) = act { self.player.go(i); return self.sync() } }
                     let w = self.win(h).unwrap();
                     w.pressed = Some(act);
@@ -817,7 +895,10 @@ impl App {
         if FULL.get() || unsafe { IsZoomed(self.main.h).as_bool() } { return 0 }
         const M: f32 = 6.0;
         let (w, h) = self.over.size();
-        match (x < M, x > w - M, y > h - M) { (true, _, true) => HTBOTTOMLEFT, (_, true, true) => HTBOTTOMRIGHT, (_, _, true) => HTBOTTOM, (true, ..) => HTLEFT, (_, true, _) => HTRIGHT, _ => 0 }
+        match (x < M, x > w - M, y < M, y > h - M) {
+            (true, _, true, _) => HTTOPLEFT, (_, true, true, _) => HTTOPRIGHT, (true, _, _, true) => HTBOTTOMLEFT, (_, true, _, true) => HTBOTTOMRIGHT,
+            (_, _, true, _) => HTTOP, (.., true) => HTBOTTOM, (true, ..) => HTLEFT, (_, true, ..) => HTRIGHT, _ => 0,
+        }
     }
     /// Mueve o cambia de tamaño la ventana como si se hubiera pulsado su borde.
     fn native(&self, hit: u32) { unsafe { let _ = ReleaseCapture(); let _ = PostMessageW(self.main.h, WM_NCLBUTTONDOWN, WPARAM(hit as _), LPARAM(0)); } }
@@ -848,31 +929,33 @@ impl App {
         let mut subs = of("sub");
         if on { subs.push(item("Cargar desde archivo…", "", true, Cmd::LoadSub)) }
         let chapters = if on { p.chapters() } else { vec![] };
+        let mut s = p.settings.clone();
+        let boosts = BOOSTS.iter().enumerate().map(|(i, (t, get))| Item { checked: *get(&mut s), ..item(t, "", true, Cmd::Do(Act::Boost(i))) }).collect();
         let items = vec![item("Abrir…", "Ctrl+O", true, Cmd::Open), line(),
             item(if on && !p.paused { "Pausa" } else { "Reproducir" }, "Espacio", on || !p.items.is_empty(), Cmd::Toggle), item("Detener", "S", on, Cmd::Stop),
             item("Anterior", "Re Pág", p.index.is_some_and(|i| i > 0), Cmd::Prev), item("Siguiente", "Av Pág", p.has_next(), Cmd::Next),
             group("Capítulo", chapters.iter().enumerate().map(|(i, c)| item(c, "", true, Cmd::Chapter(i))).collect()), line(),
-            group("Pista de audio", of("audio")), group("Subtítulos", subs), group("Pista de vídeo", of("video")), line(),
-            item("Información", "I", on, Cmd::Info), Item { checked: FULL.get(), ..item("Pantalla completa", "Entrar", true, Cmd::Full) }, item("Rotar", "R", on, Cmd::Rotate), item("Configuración", "Ctrl+S", true, Cmd::Config), line(),
+            group("Pista de audio", of("audio")), group("Subtítulos", subs), group("Pista de vídeo", of("video")), group("Mejoras", boosts), line(),
+            item("Información", "I", on, Cmd::Info), Item { checked: FULL.get(), ..item("Pantalla completa", "Entrar", true, Cmd::Full) }, item("Rotar", "R", on, Cmd::Rotate),
+            Item { checked: p.looping, ..item("Repetir", "", true, Cmd::Do(Act::Loop)) }, item("Capturar fotograma", "C", on, Cmd::Do(Act::Shot)), item("Configuración", "Ctrl+S", true, Cmd::Config), line(),
             item("Salir", "Alt+F4", true, Cmd::Exit)];
         let (x, y) = at.unwrap_or((40.0, 40.0));
         let k = self.over.scale;
-        self.popup(items, self.placed.left + (x * k) as i32, self.placed.top + (y * k) as i32, 200.0, false);
+        self.popup(items, self.placed.left + (x * k) as i32, self.placed.top + (y * k) as i32, 216.0, false);
     }
 
     fn popup(&mut self, items: Vec<Item>, x: i32, y: i32, width: f32, combo: bool) {
         let owner = self.config.as_ref().map_or(self.over.h, |c| c.w.h);
         let k = self.over.scale;
-        let width = if combo { width } else { items.iter().map(|i| self.gfx.text_width(&i.label, 12.0, false) + self.gfx.text_width(i.key, 11.0, false) + 62.0).fold(width, f32::max).min(520.0) };
-        let height = Popup::total(&items, combo).min(if combo { 260.0 } else { 640.0 });
+        let width = if combo { width } else { items.iter().map(|i| self.gfx.text_width(&i.label, 12.5, false) + self.gfx.text_width(i.key, 11.5, false) + 70.0).fold(width, f32::max).min(520.0) };
+        let height = Popup::total(&items).min(if combo { 266.0 } else { 640.0 });
         let work = win::monitor(self.main.h).1;
         let (pw, ph) = ((width * k) as i32, (height * k) as i32);
         let (x, y) = (x.min(work.right - pw).max(work.left), y.min(work.bottom - ph).max(work.top));
         let Ok(h) = create(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, CLASS, "Menú", RECT { left: x, top: y, right: x + pw, bottom: y + ph }, owner) else { return };
-        win::decorate(h, Backdrop::Acrylic);
-        let mut w = Win::new(h);
+        let mut w = self.glazed(h, 18.0);
         w.scale = k;
-        self.popups.push(Popup { w, items, sel: None, scroll: 0.0, combo });
+        self.popups.push(Popup { w, items, sel: None, scroll: 0.0 });
         self.redraw();
         unsafe { let _ = SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); }
     }
@@ -884,7 +967,7 @@ impl App {
         let p = &self.popups[n];
         let (a, wr) = (p.row(i), win::window_rect(p.w.h));
         let sub = p.items[i].sub.clone();
-        if !sub.is_empty() { self.popup(sub, wr.right - 2, wr.top + ((a.y - 4.0) * p.w.scale) as i32, 150.0, false) }
+        if !sub.is_empty() { self.popup(sub, wr.right + 2, wr.top + ((a.y - POP) * p.w.scale) as i32, 150.0, false) }
     }
     fn choose(&mut self, n: usize, i: usize) {
         let it = self.popups[n].items[i].clone();
@@ -924,32 +1007,47 @@ impl App {
     }
 
     // ------------------------------------------------------------ lista y configuración
-    fn child(&self, title: &str, style: WINDOW_STYLE, x: i32, y: i32, w: f32, h: f32) -> Option<HWND> {
-        let k = self.main.scale;
-        let h = create(WS_EX_NOREDIRECTIONBITMAP, style, CLASS, title, RECT { left: x, top: y, right: x + (w * k) as i32, bottom: y + (h * k) as i32 }, self.main.h).ok()?;
-        win::decorate(h, Backdrop::Mica);
-        Some(h)
+    /// Ventana sin bordes con vidrio y esquinas curvas.
+    fn glazed(&self, h: HWND, radius: f32) -> Win {
+        win::decorate(h, Backdrop::None);
+        Win { pane: self.blur.as_ref().and_then(|b| b.pane(h).ok()), radius, ..Win::new(h) }
     }
     pub fn toggle_list(&mut self) {
-        if let Some(l) = self.list.take() { LIST.set(0); let h = l.w.h; drop(l); unsafe { let _ = DestroyWindow(h); } self.over.dirty = true; return }
-        let (r, k, work) = (win::window_rect(self.main.h), self.main.scale, win::monitor(self.main.h).1);
-        let x = (r.right + 10).min(work.right - (360.0 * k) as i32);
-        let Some(h) = self.child("Lista de reproducción", WS_POPUP | WS_THICKFRAME, x, r.top, 360.0, 480.0) else { return };
-        LIST.set(id(h));
-        unsafe { let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); DragAcceptFiles(h, true); }
-        self.list = Some(List { w: Win::new(h), scroll: 0.0, sel: self.player.index });
-        self.redraw();
-        unsafe { let _ = ShowWindow(h, SW_SHOWNOACTIVATE); }
         self.over.dirty = true;
+        if let Some(l) = self.list.take() { let h = l.w.h; drop(l); unsafe { let _ = DestroyWindow(h); } return }
+        let Ok(h) = create(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, CLASS, "Lista de reproducción", RECT::default(), self.over.h) else { return };
+        unsafe { DragAcceptFiles(h, true); }
+        self.list = Some(List { w: Win { scale: self.over.scale, ..self.glazed(h, 24.0) }, scroll: 0.0, sel: self.player.index, at: None });
+        self.show_panel();
+        self.find_lengths();
+    }
+    /// Averigua en otro hilo cuánto dura cada video de la lista.
+    fn find_lengths(&mut self) {
+        if self.list.is_none() { return }
+        let new: Vec<String> = self.player.items.iter().filter(|f| !f.contains("://") && !self.lengths.contains_key(*f)).cloned().collect();
+        if new.is_empty() { return }
+        for f in &new { self.lengths.insert(f.clone(), None); }
+        let target = id(self.main.h);
+        std::thread::spawn(move || {
+            unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+            for f in new {
+                let Some(t) = win::video_length(&f) else { continue };
+                FROM_ENGINE.lock().unwrap().push_back(Ev::Length(f, t));
+                unsafe { let _ = PostMessageW(hwnd(target), WM_ENGINE, WPARAM(0), LPARAM(0)); }
+            }
+        });
     }
 
     pub fn open_config(&mut self) {
         if self.config.is_some() { return }
-        let (r, k) = (win::window_rect(self.main.h), self.main.scale);
-        let (x, y) = ((r.left + r.right - (838.0 * k) as i32) / 2, (r.top + r.bottom - (518.0 * k) as i32) / 2);
-        let Some(h) = self.child("Configuración de VibePlayer", WS_POPUP, x, y.max(win::monitor(self.main.h).1.top), 838.0, 518.0) else { return };
+        let (r, k, work) = (win::window_rect(self.main.h), self.main.scale, win::monitor(self.main.h).1);
+        // La misma medida para todas las secciones.
+        let (w, h) = ((880.0 * k) as i32, (596.0 * k) as i32);
+        let y = ((r.top + r.bottom - h) / 2).min(work.bottom - h).max(work.top);
+        let x = if self.opts.at.is_some() { (r.left + r.right - w) / 2 } else { ((r.left + r.right - w) / 2).min(work.right - w).max(work.left) };
+        let Ok(h) = create(WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, CLASS, "Configuración de VibePlayer", RECT { left: x, top: y, right: x + w, bottom: y + h }, self.main.h) else { return };
         CONFIG.set(id(h));
-        self.config = Some(Config { w: Win::new(h), tab: 0, old: self.player.settings.clone(), focus: None });
+        self.config = Some(Config { w: self.glazed(h, 28.0), tab: 0, old: self.player.settings.clone(), focus: None });
         self.refresh_defaults();
         self.redraw();
         unsafe { let _ = ShowWindow(h, if self.opts.activate { SW_SHOW } else { SW_SHOWNOACTIVATE }); }
@@ -971,7 +1069,7 @@ impl App {
         if s.on_top != top { self.top(s.on_top) }
         self.gfx.set_font(&s.ui_font);
         self.player.apply();
-        self.main.dirty = true;
+        self.over.dirty = true;
         self.over.dirty = true;
         if let Some(l) = &mut self.list { l.w.dirty = true }
         if let Some(c) = &mut self.config { c.w.dirty = true }
@@ -991,7 +1089,7 @@ impl App {
                 let (wr, k) = (win::window_rect(c.w.h), c.w.scale);
                 let now = get(&mut self.player.settings).clone();
                 let items = options.iter().map(|o| Item { checked: *o == now, ..item(o, "", true, Cmd::Pick(col, i, o.to_string())) }).collect();
-                self.popup(items, wr.left + (a.x * k) as i32, wr.top + ((a.y + a.h) * k) as i32, a.w, true);
+                self.popup(items, wr.left + (a.x * k) as i32, wr.top + ((a.y + a.h + 4.0) * k) as i32, a.w, true);
             }
             _ => {}
         }
@@ -1018,7 +1116,7 @@ impl App {
     // ------------------------------------------------------------ dibujo
     pub fn redraw(&mut self) {
         let mut ok = true;
-        if self.main.dirty { let blank = Win::new(self.main.h); let mut w = std::mem::replace(&mut self.main, blank); ok &= w.paint(&self.gfx, |g, ww, _, h| self.draw_title(g, ww, h)); self.main = w }
+        if self.main.dirty { let blank = Win::new(self.main.h); let mut w = std::mem::replace(&mut self.main, blank); ok &= w.paint(&self.gfx, |g, ww, hh, _| { if !self.player.loaded { self.draw_idle(g, ww, hh) } vec![] }); self.main = w }
         if self.over.dirty {
             self.place_glass();
             let blank = Win::new(self.over.h);
@@ -1030,8 +1128,8 @@ impl App {
         if let Some(mut l) = self.list.take_if(|l| l.w.dirty) { let (scroll, sel) = (l.scroll, l.sel); ok &= l.w.paint(&self.gfx, |g, w, h, o| self.draw_list(g, w, h, o, scroll, sel)); self.list = Some(l) }
         if let Some(mut c) = self.config.take_if(|c| c.w.dirty) {
             let mut s = self.player.settings.clone();
-            let (tab, focus, update) = (c.tab, c.focus, self.update_text());
-            ok &= c.w.paint(&self.gfx, |g, w, h, o| draw_config(g, w, h, o, tab, focus, &mut s, &update, &self.defaults));
+            let look = Look { tab: c.tab, focus: c.focus, update: self.update_text(), defaults: &self.defaults };
+            ok &= c.w.paint(&self.gfx, |g, w, h, o| draw_config(g, w, h, o, &mut s, look));
             self.config = Some(c);
         }
         for i in 0..self.popups.len() {
@@ -1039,7 +1137,7 @@ impl App {
             let mut p = self.popups.remove(i);
             let blank = Win::new(p.w.h);
             let mut w = std::mem::replace(&mut p.w, blank);
-            ok &= w.paint(&self.gfx, |g, ww, hh, _| draw_popup(g, ww, hh, &p, w_scale_rows(&p, ww)));
+            ok &= w.paint(&self.gfx, |g, ww, hh, _| draw_popup(g, ww, hh, &p, popup_rows(&p, ww)));
             p.w = w;
             self.popups.insert(i, p);
         }
@@ -1054,146 +1152,178 @@ impl App {
         self.after(T_TIP, 200);
     }
 
-    fn draw_title(&self, g: &Gfx, w: f32, hover: Option<Act>) -> Vec<(R, Act)> {
-        if FULL.get() { return vec![] }
-        g.icon(LOGO, r(11.0, 7.5, 13.0, 13.0), 24.0, Paint::Fill, ACCENT);
-        let news = match &self.update { Status::Ready(v, _) => format!("Actualizar a {v}"), Status::Available(v) => format!("Descargar {v}"), _ => String::new() };
-        let extra = if news.is_empty() { 0.0 } else { g.text_width(&news, 11.0, true) + 24.0 };
-        BUTTONS.set(126.0 + extra);
-        g.text(self.player.name().as_deref().unwrap_or("VibePlayer"), r(31.0, 0.0, w - 31.0 - 138.0 - extra, TITLE), 12.0, false, Align::Left, SOFT);
-        let mut hits = vec![];
-        if extra > 0.0 {
-            let b = r(w - 126.0 - extra, 0.0, extra, TITLE);
-            if hover == Some(Act::Update) { g.rect(b, 0x22FFFFFF) }
-            g.text(&news, b, 11.0, true, Align::Center, HEAD);
-            hits.push((b, Act::Update));
-        }
-        for (i, (d, a)) in [("M4 11H18", Act::Min), ("M4 4H18V18H4Z", Act::Max), (CROSS, Act::Close)].into_iter().enumerate() {
-            let b = r(w - 126.0 + 42.0 * i as f32, 0.0, 42.0, TITLE);
-            if hover == Some(a) { g.rect(b, if a == Act::Close { 0xCCE5265B } else { 0x22FFFFFF }) }
-            g.icon(d, r(b.x + 15.5, 8.5, 11.0, 11.0), 22.0, Paint::Stroke(1.9), SOFT);
-            hits.push((b, a));
-        }
-        hits
+    /// Fondo de la ventana sin video; el panel lo desenfoca.
+    fn draw_idle(&self, g: &Gfx, w: f32, h: f32) {
+        g.idle_art(r(0.0, 0.0, w, h));
+        let y = ((h - BELOW - 250.0) / 2.0).max(6.0);
+        let c = r(w / 2.0 - 74.0, y, 148.0, 148.0);
+        g.pill(c, 74.0, 0x24FFFFFF);
+        g.outline(c, 74.0, 1.0, LINE);
+        g.icon("M4 10Q4 0 13 5L55 29Q63 35 55 41L13 65Q4 70 4 60Z", r(c.x + 49.0, c.y + 39.0, 62.0, 62.0), 62.0, Paint::Fill, ACCENT);
+        g.text("VibePlayer", r(0.0, y + 164.0, w, 40.0), 30.0, true, Align::Center, INK);
+        g.text("Suelta un video aquí o pulsa Ctrl+O", r(0.0, y + 206.0, w, 22.0), 14.0, false, Align::Center, 0xFFE8EDF1);
     }
 
     fn draw_over(&self, g: &Gfx, w: f32, h: f32, hover: Option<Act>, mouse: (f32, f32)) -> Vec<(R, Act)> {
         let (p, a) = (&self.player, self.areas(w, h));
         let mut hits = vec![];
-        if !p.loaded {
-            g.idle_art(r(0.0, 0.0, w, h));
-            let y = (h - 58.0 - 205.0) / 2.0;
-            let logo = r(w / 2.0 - 78.0, y - 12.0, 156.0, 156.0);
-            g.icon(LOGO, logo, 24.0, Paint::Fill, ACCENT);
-            g.icon(LOGO, logo, 24.0, Paint::Stroke(2.4), ACCENT);
-            g.text("VibePlayer", r(0.0, y + 146.0, w, 40.0), 30.0, true, Align::Center, INK);
-            g.text("Suelta un video aquí o pulsa Ctrl+O", r(0.0, y + 186.0, w, 20.0), 14.0, false, Align::Center, 0xFFE8EDF1);
-        }
         if let Some(n) = &self.osd {
-            g.rect(a.osd, GLASS);
-            let c = (a.osd.x + a.osd.w / 2.0, a.osd.y + a.osd.h / 2.0);
-            let shape = match n { Notice::Play => PLAY, Notice::Pause => PAUSE, Notice::Shot => SHOT, Notice::Text(_) => "" };
+            piece(g, a.osd, 22.0);
             if let Notice::Text(t) = n { g.text(t, a.osd, 16.0, false, Align::Center, INK) } else {
-                g.circle(c.0, c.1, 23.0, Paint::Stroke(2.0), TAB);
-                g.icon(shape, r(c.0 - 12.0, c.1 - 12.0, 24.0, 24.0), 28.0, Paint::Fill, 0xFFFFFFFF);
+                let (x, y) = a.osd.mid();
+                g.circle(x, y, 23.0, Paint::Fill, ACCENT);
+                g.glyph(match n { Notice::Play => '\u{E768}', Notice::Pause => '\u{E769}', _ => '\u{E722}' }, r(x - 23.0, y - 23.0, 46.0, 46.0), 20.0, INK);
             }
         }
         if let Some(l) = &self.info {
-            g.rect(a.info, GLASS);
-            g.text("Información", r(a.info.x + 18.0, a.info.y + 12.0, 200.0, 22.0), 13.0, true, Align::Left, INK);
-            for (i, t) in l.iter().enumerate() { g.text(t, r(a.info.x + 18.0, a.info.y + 40.0 + 22.0 * i as f32, a.info.w - 20.0, 22.0), 13.0, false, Align::Left, INK) }
+            piece(g, a.info, 22.0);
+            g.text("Información", r(a.info.x + 20.0, a.info.y + 13.0, 200.0, 22.0), 14.0, true, Align::Left, INK);
+            for (i, t) in l.iter().enumerate() { g.text(t, r(a.info.x + 20.0, a.info.y + 42.0 + 22.0 * i as f32, a.info.w - 22.0, 22.0), 13.0, false, Align::Left, INK) }
         }
         if !self.panel { return hits }
 
-        g.rect(a.panel, GLASS);
-        g.rect(r(0.0, a.panel.y, w, 30.0), 0x40000000);
+        piece(g, a.panel, 30.0);
         hits.push((a.panel, Act::Nothing));
-        bar(g, a.seek, p.time / p.duration.max(0.001), hover == Some(Act::Seek));
-        g.text(&format!("{} / {}", clock(p.time), clock(p.duration)), r(a.seek.x + a.seek.w, a.seek.y, w - a.seek.x - a.seek.w - 11.0, 30.0), 12.0, false, Align::Right, SOFT);
+        let (left, right) = (a.panel.x + 22.0, a.panel.x + a.panel.w - 22.0);
+        g.text(&clock(p.time), r(left, a.seek.y, 90.0, a.seek.h), 12.5, false, Align::Left, INK);
+        g.text(&clock(p.duration), r(right - 90.0, a.seek.y, 90.0, a.seek.h), 12.5, false, Align::Right, SOFT);
+        track(g, a.seek, p.time / p.duration.max(0.001), ACCENT, if !p.loaded { 0.0 } else if hover == Some(Act::Seek) { 9.0 } else { 8.0 });
         if p.loaded { hits.push((a.seek, Act::Seek)) }
 
-        let y = a.panel.y + 35.0;
-        let mut button = |x: f32, act: Act, d: &'static str, solid: bool, c: u32| {
-            let b = r(x, y, 48.0, 48.0);
-            if hover == Some(act) { g.rect(b, 0x22FFFFFF) }
-            g.icon(d, r(x + 14.0, y + 14.0, 20.0, 20.0), 22.0, if solid { Paint::Fill } else { Paint::Stroke(1.9) }, c);
+        let y = a.panel.y + 45.0;
+        // En una ventana pequeña quedan los botones básicos; los demás están en el menú y en los atajos.
+        let (small, gap) = (a.small, if a.panel.w > 1044.0 { 6.0 } else { 0.0 });
+        let mut button = |x: f32, bw: f32, act: Act, ch: char, size: f32, on: bool, c: u32| {
+            let b = r(x, y + 6.0, bw, 40.0);
+            let disc = r(x + (bw - bw.min(40.0)) / 2.0, b.y + if bw < 40.0 { (40.0 - bw) / 2.0 } else { 0.0 }, bw.min(40.0), bw.min(40.0));
+            if hover == Some(act) { g.pill(disc, 20.0, if act == Act::Close { ACCENT } else { 0x33FFFFFF }) } else if on { g.pill(disc, 20.0, 0x2BFFFFFF) }
+            if ch == ' ' { g.icon("M2 2.5V14.5M6 2.8L15 8.5L6 14.2Z", r(b.x + 11.5, b.y + 11.5, 17.0, 17.0), 17.0, Paint::Stroke(1.4), c) } else { g.glyph(ch, b, size, c) }
             hits.push((b, act));
+            x + bw + gap
         };
-        let lit = |on: bool, c: u32| if on { ACCENT } else { c };
-        if p.loaded {
-            button(8.0, Act::Info, "M11 1A10 10 0 1 0 11 21A10 10 0 1 0 11 1ZM9.5 5H12.5V7.5H9.5ZM9.5 9.5H12.5V17H9.5Z", true, lit(self.info.is_some(), DIM));
-            button(56.0, Act::Shot, "M2 5H7L8.5 3H13.5L15 5H20V18H2ZM11 7A4.5 4.5 0 1 0 11 16A4.5 4.5 0 1 0 11 7ZM11 9A2.5 2.5 0 1 1 11 14A2.5 2.5 0 1 1 11 9Z", true, DIM);
-            button(104.0, Act::Subs, "M2 4H20V15H15V19L10 15H2Z", true, lit(p.subs, DIM));
-        }
-        let x = w / 2.0 - 170.0;
-        button(x, Act::Boosts, "M2 6H20M2 11H20M2 16H20M7 4V8M15 9V13M9 14V18", false, lit(self.open == Open::Boosts, SOFT));
-        button(x + 48.0, Act::Stop, "M4 4H18V18H4Z", true, SOFT);
-        button(x + 96.0, Act::Prev, "M3 4H6V18H3ZM19 4V18L7 11Z", true, SOFT);
-        button(x + 196.0, Act::Next, "M16 4H19V18H16ZM3 4V18L15 11Z", true, SOFT);
-        button(x + 244.0, Act::Frame, "M3 4H6V18H3ZM9 4V18L20 11Z", true, SOFT);
-        button(x + 292.0, Act::List, "M3 5H3.01M8 5H19M3 11H3.01M8 11H19M3 17H3.01M8 17H19", false, lit(self.list.is_some(), SOFT));
-        button(w - 104.0, Act::Loop, "M17 7A7.5 7.5 0 1 0 18.5 12M18 3V8H13", false, lit(p.looping, DIM));
-        button(w - 56.0, Act::Sound, "M3 8H6L11 4V18L6 14H3ZM14.5 8C16 9.5 16 12.5 14.5 14M17 5.5C20 8.5 20 13.5 17 16.5", false, lit(p.muted || self.open == Open::Sound, DIM));
-        let (cx, cy, on) = (x + 170.0, y + 24.0, hover == Some(Act::Play));
-        if on { g.circle(cx, cy, 23.5, Paint::Fill, 0x33FFFFFF) }
-        g.circle(cx, cy, 22.5, Paint::Stroke(2.0), if on { 0xFF9AAAB6 } else { 0xFF526270 });
-        g.icon(if p.loaded && !p.paused { PAUSE } else { PLAY }, r(cx - 14.0, cy - 14.0, 28.0, 28.0), 28.0, Paint::Fill, 0xFFFFFFFF);
-        hits.push((r(cx - 26.0, y, 52.0, 48.0), Act::Play));
+        let mid = a.panel.x + a.panel.w / 2.0;
+        let play = if p.loaded && !p.paused { '\u{E769}' } else { '\u{E768}' };
+        let lit = |on: bool| if on { ROSE } else { INK };
+        let start = mid - 34.0 - if small { 40.0 } else { 3.0 * (40.0 + gap) + gap };
+        if !small { let x = button(start, 40.0, Act::Boosts, '\u{E9E9}', 17.0, self.open == Open::Boosts, INK); button(x, 40.0, Act::Stop, '\u{E71A}', 17.0, false, INK); }
+        button(mid - 74.0 - gap, 40.0, Act::Prev, '\u{E892}', 17.0, false, INK);
+        let x = button(mid + 34.0 + gap, 40.0, Act::Next, '\u{E893}', 17.0, false, INK);
+        if !small { let x = button(x, 40.0, Act::Frame, ' ', 17.0, false, INK); button(x, 40.0, Act::List, '\u{E8FD}', 17.0, self.list.is_some(), INK); }
 
+        // Botones de la ventana, volumen y repetir, de derecha a izquierda.
+        let bw = if small { 30.0 } else { 34.0 };
+        let mut x = right + 8.0 - 3.0 * bw;
+        let big = FULL.get() || unsafe { IsZoomed(self.main.h).as_bool() };
+        for (i, (ch, act)) in [('\u{E921}', Act::Min), (if big { '\u{E923}' } else { '\u{E922}' }, Act::Max), ('\u{E8BB}', Act::Close)].into_iter().enumerate() { button(x + bw * i as f32, bw, act, ch, 10.0, false, INK); }
+        x -= 7.0;
+        g.rect(r(x, y + 15.0, 1.0, 22.0), 0x33FFFFFF);
+        x -= 6.0;
+        let (quiet, sound) = (if p.muted { '\u{E74F}' } else { '\u{E767}' }, if small { Act::Sound } else { Act::Mute });
+        if small {
+            button(x - 40.0, 40.0, sound, quiet, 17.0, self.open == Open::Sound, lit(p.muted));
+            button(x - 80.0, 40.0, Act::List, '\u{E8FD}', 17.0, self.list.is_some(), INK);
+        } else {
+            let v = r(x - 78.0, y + 6.0, 72.0, 40.0);
+            button(v.x - 42.0, 40.0, sound, quiet, 17.0, false, lit(p.muted));
+            button(v.x - 82.0 - gap, 40.0, Act::Loop, '\u{E72C}', 17.0, p.looping, lit(p.looping));
+            track(g, v, if p.muted { 0.0 } else { p.volume / 100.0 }, INK, if hover == Some(Act::Volume) { 7.0 } else { 0.0 });
+            hits.push((v, Act::Volume));
+        }
+
+        // Título y, a su lado, lo que depende del video abierto.
+        let extra = if p.loaded && !small { 126.0 + 2.0 * gap } else { 0.0 };
+        let name = p.name();
+        let name = name.as_deref().unwrap_or("VibePlayer");
+        let edge = if small { mid - 82.0 } else { start - 6.0 };
+        let nw = g.text_width(name, 14.0, true).min(edge - left - extra).min(260.0);
+        let t = r(left, y + 6.0, nw, 40.0);
+        g.text(name, t, 14.0, true, Align::Left, INK);
+        hits.push((t, Act::Name));
+        if extra > 0.0 {
+            let mut x = left + nw + 6.0;
+            for (act, ch, on, c) in [(Act::Info, '\u{E946}', self.info.is_some(), INK), (Act::Shot, '\u{E722}', false, INK), (Act::Subs, '\u{E7F0}', false, lit(p.subs))] {
+                let b = r(x, y + 6.0, 40.0, 40.0);
+                if hover == Some(act) { g.pill(b, 20.0, 0x33FFFFFF) } else if on { g.pill(b, 20.0, 0x2BFFFFFF) }
+                g.glyph(ch, b, 17.0, c);
+                hits.push((b, act));
+                x += 40.0 + gap;
+            }
+        }
+        let (cx, cy) = (mid, y + 26.0);
+        if hover == Some(Act::Play) { g.circle(cx, cy, 29.0, Paint::Fill, 0x40F5386A) }
+        g.circle(cx, cy, 26.0, Paint::Fill, ACCENT);
+        g.glyph(play, r(cx - 26.0, y, 52.0, 52.0), 22.0, 0xFFFFFFFF);
+        hits.push((r(cx - 26.0, y, 52.0, 52.0), Act::Play));
+
+        let news = match &self.update { Status::Ready(v, _) => format!("Actualizar a {v}"), Status::Available(v) => format!("Descargar {v}"), _ => String::new() };
+        if !news.is_empty() && self.open != Open::Boosts {
+            let b = r(a.panel.x, a.panel.y - 42.0, g.text_width(&news, 12.5, true) + 32.0, 30.0);
+            g.pill(b, 15.0, if hover == Some(Act::Update) { 0xFFFF5C86 } else { ACCENT });
+            g.text(&news, b, 12.5, true, Align::Center, 0xFFFFFFFF);
+            hits.push((b, Act::Update));
+        }
         if self.open == Open::Boosts {
             let b = a.boosts;
-            g.rect(b, GLASS);
+            piece(g, b, 22.0);
             hits.push((b, Act::Nothing));
-            g.text("Mejoras de imagen y sonido", r(b.x + 18.0, b.y + 14.0, b.w, 22.0), 13.0, true, Align::Left, INK);
+            g.text("Mejoras de imagen y sonido", r(b.x + 20.0, b.y + 14.0, b.w - 30.0, 22.0), 14.0, true, Align::Left, INK);
             let mut s = p.settings.clone();
             for (i, (t, get)) in BOOSTS.iter().enumerate() {
-                let row = r(b.x + 18.0, b.y + 42.0 + 38.0 * i as f32, b.w - 36.0, 38.0);
+                let row = r(b.x + 20.0, b.y + 44.0 + 38.0 * i as f32, b.w - 40.0, 38.0);
                 check(g, row, t, *get(&mut s), hover == Some(Act::Boost(i)), false);
                 hits.push((row, Act::Boost(i)));
             }
         }
         if self.open == Open::Sound {
             let b = a.sound;
-            g.rect(b, GLASS);
+            piece(g, b, 22.0);
             hits.push((b, Act::Nothing));
-            let m = r(b.x, b.y, 44.0, 48.0);
-            if hover == Some(Act::Mute) { g.rect(m, 0x22FFFFFF) }
-            g.icon("M3 8H6L11 4V18L6 14H3ZM15 8.5L19 13.5M19 8.5L15 13.5", r(m.x + 12.0, m.y + 14.0, 20.0, 20.0), 22.0, Paint::Stroke(1.9), lit(p.muted, SOFT));
+            let m = r(b.x + 6.0, b.y + 4.0, 40.0, 40.0);
+            if hover == Some(Act::Mute) { g.pill(m, 20.0, 0x33FFFFFF) }
+            g.glyph(quiet, m, 17.0, lit(p.muted));
             let v = if p.muted { 0.0 } else { p.volume };
-            let s = r(b.x + 44.0, b.y, 138.0, 48.0);
-            bar(g, s, v / 100.0, hover == Some(Act::Volume));
-            g.text(&format!("{v:.0}"), r(b.x + 182.0, b.y, 38.0, 48.0), 13.0, false, Align::Center, INK);
+            let s = r(b.x + 54.0, b.y, 122.0, 48.0);
+            track(g, s, v / 100.0, INK, 7.0);
+            g.text(&format!("{v:.0}"), r(b.x + 180.0, b.y, 36.0, 48.0), 13.0, false, Align::Center, INK);
             hits.push((m, Act::Mute));
             hits.push((s, Act::Volume));
         }
         // Avisos: el momento del video bajo el cursor o el nombre del botón.
         let seek = p.loaded && hover == Some(Act::Seek);
-        let label = if seek { clock(((mouse.0 - a.seek.x) / a.seek.w).clamp(0.0, 1.0) as f64 * p.duration) } else { self.tip.filter(|_| self.tip_on).map_or("", |t| tip(t.0)).into() };
+        let label = if seek { clock(((mouse.0 - a.seek.x) / a.seek.w).clamp(0.0, 1.0) as f64 * p.duration) } else { self.tip.filter(|_| self.tip_on).map_or("", |t| if t.0 == Act::Name { name } else { tip(t.0) }).into() };
         if !label.is_empty() {
-            let tw = g.text_width(&label, 12.0, false) + 18.0;
+            let tw = (g.text_width(&label, 12.0, false) + 24.0).min(w - 40.0);
             let mid = if seek { mouse.0 } else { self.tip.map_or(0.0, |t| t.1.x + t.1.w / 2.0) };
-            let b = r((mid - tw / 2.0).clamp(4.0, (w - tw - 4.0).max(4.0)), a.panel.y - 32.0, tw, 26.0);
-            g.rect(b, 0xE61B242D);
-            g.text(&label, b, 12.0, false, Align::Center, INK);
+            let b = r((mid - tw / 2.0).clamp(20.0, (w - tw - 20.0).max(20.0)), a.panel.y - 36.0, tw, 28.0);
+            g.pill(b, 14.0, 0xF0211D28);
+            g.outline(b, 14.0, 1.0, LINE);
+            g.text(&label, r(b.x + 11.0, b.y, b.w - 22.0, b.h), 12.0, false, Align::Center, INK);
         }
         hits
     }
 
     fn draw_list(&self, g: &Gfx, w: f32, h: f32, hover: Option<Act>, scroll: f32, sel: Option<usize>) -> Vec<(R, Act)> {
         let mut hits = vec![];
-        g.clip(r(0.0, 34.0, w, h - 34.0), || for (i, f) in self.player.items.iter().enumerate() {
-            let row = r(0.0, 34.0 + 36.0 * i as f32 - scroll, w, 36.0);
-            if row.y + row.h < 34.0 || row.y > h { continue }
-            if sel == Some(i) { g.rect(row, 0x26FFFFFF) } else if hover == Some(Act::ListRow(i)) { g.rect(row, 0x14FFFFFF) }
-            g.text(&player::display(f), r(15.0, row.y, w - 30.0, row.h), 13.0, false, Align::Left, if self.player.index == Some(i) { ACCENT } else { INK });
-            hits.push((row, Act::ListRow(i)));
+        piece(g, r(0.0, 0.0, w, h), 24.0);
+        let view = r(0.0, LIST_HEAD, w, h - LIST_HEAD - 10.0);
+        g.clip(view, || for (i, f) in self.player.items.iter().enumerate() {
+            let row = r(10.0, view.y + LIST_ROW * i as f32 - scroll, w - 20.0, LIST_ROW);
+            if row.y + row.h <= view.y || row.y >= view.y + view.h { continue }
+            let now = self.player.index == Some(i);
+            let fill = if now { 0x80F5386A } else if sel == Some(i) { 0x26FFFFFF } else if hover == Some(Act::ListRow(i)) { 0x1AFFFFFF } else { 0 };
+            if fill != 0 { g.pill(r(row.x, row.y + 1.0, row.w, row.h - 2.0), 14.0, fill) }
+            let length = self.lengths.get(f).copied().flatten().or(Some(self.player.duration).filter(|d| now && *d > 0.0)).map_or(String::new(), clock);
+            let lw = if length.is_empty() { 0.0 } else { g.text_width(&length, 12.0, false) + 12.0 };
+            g.text(&player::display(f), r(row.x + 14.0, row.y, row.w - 28.0 - lw, row.h), 13.0, now, Align::Left, INK);
+            g.text(&length, r(row.x, row.y, row.w - 14.0, row.h), 12.0, false, Align::Right, if now { INK } else { SOFT });
+            let top = row.y.max(view.y);
+            hits.push((r(row.x, top, row.w, (row.y + row.h).min(view.y + view.h) - top), Act::ListRow(i)));
         });
-        g.text("Lista de reproducción", r(15.0, 0.0, w - 100.0, 34.0), 12.0, false, Align::Left, INK);
-        hits.push((r(0.0, 0.0, w, 34.0), Act::Nothing));
-        for (i, (d, a)) in [(PLUS, Act::ListAdd), (CROSS, Act::ListClose)].into_iter().enumerate() {
-            let b = r(w - 80.0 + 40.0 * i as f32, 0.0, 40.0, 34.0);
-            if hover == Some(a) { g.rect(b, 0x22FFFFFF) }
-            g.icon(d, r(b.x + 14.0, 11.0, 12.0, 12.0), 22.0, Paint::Stroke(1.9), SOFT);
+        g.text("Lista de reproducción", r(24.0, 8.0, w - 120.0, 40.0), 14.0, true, Align::Left, INK);
+        for (i, (ch, a)) in [('\u{E710}', Act::ListAdd), ('\u{E8BB}', Act::ListClose)].into_iter().enumerate() {
+            let b = r(w - 80.0 + 34.0 * i as f32, 11.0, 34.0, 34.0);
+            if hover == Some(a) { g.pill(b, 17.0, 0x33FFFFFF) }
+            g.glyph(ch, b, if i == 0 { 14.0 } else { 11.0 }, INK);
             hits.push((b, a));
         }
         hits
@@ -1205,137 +1335,171 @@ fn under(h: HWND) -> bool {
     unsafe { let _ = GetCursorPos(&mut p); WindowFromPoint(p) == h }
 }
 
+/// Texto del aviso de cada botón. El del título es el nombre completo del video.
 fn tip(a: Act) -> &'static str {
     match a {
         Act::Info => "Información (I)", Act::Shot => "Capturar fotograma (C)", Act::Subs => "Mostrar subtítulos (V)", Act::Boosts => "Mejoras de imagen y sonido", Act::Stop => "Detener (S)",
         Act::Prev => "Anterior (Re Pág)", Act::Play => "Reproducir/Pausa (Espacio)", Act::Next => "Siguiente (Av Pág)", Act::Frame => "Avanzar un fotograma (.)", Act::List => "Lista de reproducción (L)",
-        Act::Loop => "Repetir", Act::Sound => "Volumen (flechas arriba y abajo)", _ => "",
+        Act::Loop => "Repetir", Act::Sound => "Volumen (flechas arriba y abajo)", Act::Mute => "Silenciar (M)", Act::Min => "Minimizar", Act::Max => "Maximizar o restaurar", Act::Close => "Cerrar", Act::Name => "-", _ => "",
     }
 }
 
-fn bar(g: &Gfx, a: R, t: f64, active: bool) {
+/// Pieza flotante: tinte y borde fino sobre el vidrio.
+fn piece(g: &Gfx, a: R, radius: f32) { g.pill(a, radius, GLASS); g.outline(a, radius, 1.0, LINE) }
+
+fn track(g: &Gfx, a: R, t: f64, fill: u32, knob: f32) {
     let (y, x) = (a.y + a.h / 2.0, t.clamp(0.0, 1.0) as f32 * a.w);
-    g.rect(r(a.x, y - 1.5, a.w, 3.0), 0xFF05080B);
-    g.rect(r(a.x, y - 1.5, x, 3.0), ACCENT);
-    if active { g.circle(a.x + x, y, 5.5, Paint::Fill, 0xFFFFFFFF) }
+    g.pill(r(a.x, y - 3.0, a.w, 6.0), 3.0, 0x33FFFFFF);
+    if x > 0.5 { g.pill(r(a.x, y - 3.0, x.max(6.0), 6.0), 3.0, fill) }
+    if knob > 0.0 { g.circle(a.x + x, y, knob, Paint::Fill, 0xFFFFFFFF) }
 }
 
+/// Interruptor con su texto a la izquierda.
 fn check(g: &Gfx, a: R, label: &str, on: bool, hover: bool, focus: bool) {
-    let b = r(a.x, a.y + (a.h - 24.0) / 2.0, 24.0, 24.0);
-    g.rect(b, 0x40000000);
-    g.frame(b, 2.0, if focus { ACCENT } else if hover { 0x99FFFFFF } else { 0x5CFFFFFF });
-    if on { g.rect(b.inset(5.0), ACCENT) }
-    g.text(label, r(a.x + 42.0, a.y, a.w - 42.0, a.h), 13.0, false, Align::Left, INK);
+    let b = r(a.x + a.w - 40.0, a.y + (a.h - 23.0) / 2.0, 40.0, 23.0);
+    g.pill(b, 11.5, if on { ACCENT } else if hover { 0x47FFFFFF } else { 0x30FFFFFF });
+    g.circle(if on { b.x + 28.5 } else { b.x + 11.5 }, b.y + 11.5, 8.5, Paint::Fill, 0xFFFFFFFF);
+    if focus { g.outline(r(b.x - 3.0, b.y - 3.0, 46.0, 29.0), 14.5, 1.5, INK) }
+    g.text(label, r(a.x, a.y, a.w - 48.0, a.h), 13.0, false, Align::Left, INK);
 }
 
-fn w_scale_rows(p: &Popup, w: f32) -> Vec<R> {
-    let mut y = if p.combo { 0.0 } else { 4.0 } - p.scroll;
-    p.items.iter().map(|i| { let h = Popup::height(i, p.combo); let a = r(0.0, y, w, h); y += h; a }).collect()
+fn popup_rows(p: &Popup, w: f32) -> Vec<R> {
+    let mut y = POP - p.scroll;
+    p.items.iter().map(|i| { let h = Popup::height(i); let a = r(POP, y, w - 2.0 * POP, h); y += h; a }).collect()
 }
 fn draw_popup(g: &Gfx, w: f32, h: f32, p: &Popup, rows: Vec<R>) -> Vec<(R, Act)> {
-    g.rect(r(0.0, 0.0, w, h), 0x73202A33);
-    for (i, (it, a)) in p.items.iter().zip(rows).enumerate() {
+    piece(g, r(0.0, 0.0, w, h), 18.0);
+    g.clip(r(0.0, 5.0, w, h - 10.0), || for (i, (it, a)) in p.items.iter().zip(rows).enumerate() {
         if a.y + a.h < 0.0 || a.y > h { continue }
-        if it.line { g.rect(r(8.0, a.y + 2.0, w - 16.0, 1.0), 0x2EFFFFFF); continue }
-        if p.sel == Some(i) { g.rect(a, if p.combo { TAB } else { 0x26FFFFFF }) }
-        let x = if p.combo { 13.0 } else { 26.0 };
-        if it.checked { if p.combo { if p.sel != Some(i) { g.rect(r(0.0, a.y, 3.0, a.h), ACCENT) } } else { g.circle(13.5, a.y + a.h / 2.0, 3.0, Paint::Fill, ACCENT) } }
-        g.text(&it.label, r(x, a.y, w - x - 20.0, a.h), 12.0, false, Align::Left, if it.on { INK } else { 0xFF7F8E99 });
-        if !it.sub.is_empty() { g.icon("M8 5L14 11L8 17", r(w - 22.0, a.y + 7.0, 10.0, 10.0), 22.0, Paint::Stroke(2.0), 0xFF9FADB8) }
-        else { g.text(it.key, r(0.0, a.y, w - 13.0, a.h), 11.0, false, Align::Right, 0xFF9FADB8) }
-    }
-    g.frame(r(0.0, 0.0, w, h), 1.0, 0x40FFFFFF);
+        if it.line { g.rect(r(a.x + 11.0, a.y + a.h / 2.0, a.w - 22.0, 1.0), LINE); continue }
+        let on = p.sel == Some(i);
+        if on { g.pill(a, 11.0, ACCENT) }
+        let (ink, soft) = if on { (0xFFFFFFFF, 0xFFFFFFFF) } else if it.on { (INK, SOFT) } else { (0xFF837E8D, 0xFF6E6978) };
+        let end = r(a.x, a.y, a.w - 11.0, a.h);
+        let key = if it.key.is_empty() { 0.0 } else { g.text_width(it.key, 11.5, false) + 8.0 };
+        g.text(&it.label, r(a.x + 11.0, a.y, a.w - 22.0 - key - if it.checked || !it.sub.is_empty() { 18.0 } else { 0.0 }, a.h), 12.5, false, Align::Left, ink);
+        g.text(it.key, end, 11.5, false, Align::Right, soft);
+        let mark = r(end.x + end.w - key - 14.0, a.y, 14.0, a.h);
+        if !it.sub.is_empty() { g.glyph('\u{E76C}', mark, 9.0, soft) } else if it.checked { g.glyph('\u{E73E}', mark, 12.0, if on { INK } else { ROSE }) }
+    });
     vec![]
 }
 
-fn draw_config(g: &Gfx, w: f32, h: f32, hover: Option<Act>, tab: usize, focus: Option<Act>, s: &mut Settings, update: &str, defaults: &[bool]) -> Vec<(R, Act)> {
+fn row_height(row: &Row) -> f32 {
+    match row { Row::Head(_) => 43.0, Row::Check(..) | Row::Pick(..) => 35.0, Row::Folder | Row::Update => 38.0, Row::Delay(_) => 76.0, Row::Types => 5.0 * 41.0 + 44.0, Row::Associate => 46.0, Row::Note(_) => 19.0 }
+}
+
+struct Look<'a> { tab: usize, focus: Option<Act>, update: (String, &'static str), defaults: &'a [bool] }
+
+fn draw_config(g: &Gfx, w: f32, h: f32, hover: Option<Act>, s: &mut Settings, look: Look) -> Vec<(R, Act)> {
     let mut hits = vec![];
-    let ring = |a: R, act: Act| if focus == Some(act) { g.frame(a, 1.0, ACCENT) };
-    g.text("Configuración", r(14.0, 0.0, 300.0, 36.0), 13.0, false, Align::Left, 0xFFA5B1BA);
-    g.rect(r(10.0, 36.0, w - 20.0, 92.0), 0x26000000);
+    let Look { tab, focus, update, defaults } = look;
+    let ring = |a: R, act: Act| if focus == Some(act) { g.outline(r(a.x - 3.0, a.y - 3.0, a.w + 6.0, a.h + 6.0), (a.h / 2.0).min(18.0) + 3.0, 1.5, INK) };
+    let whole = r(0.0, 0.0, w, h);
+    g.pill(whole, 28.0, 0xD91D1B22);
+    g.outline(whole, 28.0, 1.0, LINE);
+    g.text("Configuración", r(26.0, 14.0, 300.0, 38.0), 19.0, true, Align::Left, INK);
+    let tw = (w - 52.0 - 40.0) / 5.0;
     for (i, (name, icon)) in TABS.into_iter().enumerate() {
-        let b = r(15.0 + 101.0 * i as f32, 58.0, 97.0, 65.0);
-        g.rect(b, if i == tab { TAB } else if hover == Some(Act::Tab(i)) { 0x3DFFFFFF } else { 0x1FFFFFFF });
-        g.icon(icon, r(b.x + 7.0, b.y + 6.0, 25.0, 25.0), 24.0, Paint::Fill, 0xFFFFFFFF);
-        g.text(name, r(b.x + 7.0, b.y + 40.0, 88.0, 20.0), 13.0, false, Align::Left, INK);
-        ring(b, Act::Tab(i));
-        hits.push((b, Act::Tab(i)));
+        let (b, act) = (r(26.0 + (tw + 10.0) * i as f32, 62.0, tw, 66.0), Act::Tab(i));
+        g.pill(b, 18.0, if i == tab { ACCENT } else if hover == Some(act) { 0x2BFFFFFF } else { 0x14FFFFFF });
+        g.glyph(icon, r(b.x, b.y + 8.0, b.w, 28.0), 20.0, INK);
+        g.text(name, r(b.x, b.y + 37.0, b.w, 20.0), 13.0, i == tab, Align::Center, INK);
+        ring(b, act);
+        hits.push((b, act));
     }
-    let body = r(10.0, 136.0, w - 20.0, h - 136.0 - 52.0);
-    g.rect(body, 0x33000000);
-    let col = body.w / 2.0;
+    let cw = (w - 52.0 - 14.0) / 2.0;
     for (c, rows) in page(tab).into_iter().enumerate() {
-        let (x, cw) = (body.x + col * c as f32 + 10.0, col - 20.0);
-        let mut y = body.y + 5.0;
+        let (cx, mut y) = (26.0 + (cw + 14.0) * c as f32, 146.0);
+        let (x, iw) = (cx + 20.0, cw - 40.0);
+        // Cada título empieza una tarjeta.
+        let heads: Vec<usize> = (0..rows.len()).filter(|i| matches!(rows[*i], Row::Head(_))).chain([rows.len()]).collect();
+        let cards: Vec<f32> = heads.windows(2).map(|v| rows[v[0]..v[1]].iter().map(row_height).sum::<f32>() + 11.0).collect();
+        let mut card = 0;
         for (i, row) in rows.into_iter().enumerate() {
             let act = Act::Row(c, i);
-            let (on, foc) = (hover == Some(act), focus == Some(act));
+            let (on, foc, high) = (hover == Some(act), focus == Some(act), row_height(&row));
+            // Botón al final de la fila, con el texto a la izquierda.
+            let mut side = |text: &str, label: &str| {
+                let bw = if label.is_empty() { 0.0 } else { g.text_width(label, 13.0, false) + 32.0 };
+                g.text(text, r(x, y, iw - bw - 10.0, 35.0), 13.0, false, Align::Left, INK);
+                if bw > 0.0 { let a = r(x + iw - bw, y + 2.0, bw, 32.0); flat(g, a, label, on, false); ring(a, act); hits.push((a, act)) }
+            };
             match row {
-                Row::Head(t) => { g.text(t, r(x + 10.0, y + 4.0, cw, 22.0), 13.0, false, Align::Left, HEAD); g.rect(r(x, y + 29.0, cw, 1.0), 0x24FFFFFF); y += 36.0 }
-                Row::Check(t, get) => { let a = r(x + 10.0, y, cw - 10.0, 33.0); check(g, a, t, *get(s), on, foc); hits.push((a, act)); y += 33.0 }
+                Row::Head(t) => {
+                    if card > 0 { y += 23.0 }
+                    g.pill(r(cx, y, cw, cards[card]), 20.0, 0x0FFFFFFF);
+                    g.text(t, r(x, y + 12.0, iw, 24.0), 14.0, true, Align::Left, INK);
+                    card += 1;
+                }
+                Row::Check(t, get) => { let a = r(x, y, iw, 35.0); check(g, a, t, *get(s), on, foc); hits.push((a, act)) }
                 Row::Pick(t, _, get) => {
-                    g.text(t, r(x + 10.0, y, cw - 200.0, 34.0), 13.0, false, Align::Left, INK);
-                    let a = r(x + cw - 190.0, y + 1.5, 190.0, 31.0);
-                    g.rect(a, if on { 0x33FFFFFF } else { 0x1FFFFFFF });
-                    g.text(get(s), r(a.x + 13.0, a.y, a.w - 43.0, a.h), 13.0, false, Align::Left, INK);
-                    g.icon("M0 0L6 6L12 0", r(a.x + a.w - 24.0, a.y + 12.0, 12.0, 12.0), 12.0, Paint::Stroke(1.4), 0xFFDBE1E5);
+                    g.text(t, r(x, y, iw - 196.0, 35.0), 13.0, false, Align::Left, INK);
+                    let a = r(x + iw - 186.0, y + 2.0, 186.0, 31.0);
+                    g.pill(a, 15.5, if on { 0x38FFFFFF } else { 0x1FFFFFFF });
+                    g.text(get(s), r(a.x + 14.0, a.y, a.w - 44.0, a.h), 13.0, false, Align::Left, INK);
+                    g.glyph('\u{E70D}', r(a.x + a.w - 28.0, a.y, 14.0, a.h), 10.0, INK);
                     ring(a, act);
                     hits.push((a, act));
-                    y += 34.0;
                 }
                 Row::Delay(get) => {
-                    let v = *get(s);
-                    let a = r(x + 10.0, y, cw - 86.0, 34.0);
-                    bar(g, a, (v + 2000) as f64 / 4000.0, matches!(hover, Some(Act::Slide(..))) || focus == Some(Act::Slide(c, i)));
-                    g.text(&format!("{v} ms"), r(x + cw - 76.0, y, 66.0, 34.0), 13.0, false, Align::Right, HEAD);
-                    hits.push((a, Act::Slide(c, i)));
-                    let z = r(x + 10.0, y + 42.0, 98.0, 32.0);
-                    flat(g, z, "Restablecer", hover == Some(Act::Zero(c, i)));
+                    let (v, bar) = (*get(s), Act::Slide(c, i));
+                    let a = r(x + 8.0, y, iw - 86.0, 35.0);
+                    track(g, a, (v + 2000) as f64 / 4000.0, ACCENT, if hover == Some(bar) || focus == Some(bar) { 9.0 } else { 8.0 });
+                    g.text(&format!("{v} ms"), r(x + iw - 70.0, y, 70.0, 35.0), 13.0, true, Align::Right, INK);
+                    hits.push((a, bar));
+                    let z = r(x, y + 39.0, 112.0, 32.0);
+                    flat(g, z, "Restablecer", hover == Some(Act::Zero(c, i)), false);
                     ring(z, Act::Zero(c, i));
                     hits.push((z, Act::Zero(c, i)));
-                    y += 80.0;
                 }
                 Row::Types => {
+                    let ew = (iw - 24.0) / 4.0;
                     for (n, e) in player::VIDEO.iter().enumerate() {
-                        let a = r(x + 10.0 + (n % 3) as f32 * 122.0, y + (n / 3) as f32 * 33.0, 118.0, 33.0);
-                        let name = e.to_uppercase();
-                        check(g, a, "", s.video_types.iter().any(|t| t == e), hover == Some(Act::Ext(n)), focus == Some(Act::Ext(n)));
-                        g.text(&name, r(a.x + 34.0, a.y, a.w - 34.0, a.h), 13.0, false, Align::Left, if defaults.get(n) == Some(&true) { HEAD } else { INK });
-                        hits.push((a, Act::Ext(n)));
+                        let (a, act) = (r(x + (n % 4) as f32 * (ew + 8.0), y + (n / 4) as f32 * 41.0, ew, 33.0), Act::Ext(n));
+                        let (on, name, mine) = (s.video_types.iter().any(|t| t == e), e.to_uppercase(), defaults.get(n) == Some(&true));
+                        g.pill(a, 16.5, if on { ACCENT } else if hover == Some(act) { 0x2BFFFFFF } else { 0x17FFFFFF });
+                        let nw = g.text_width(&name, 13.0, on);
+                        let mut at = a.x + (a.w - nw - if on { 16.0 } else { 0.0 } - if mine { 11.0 } else { 0.0 }) / 2.0;
+                        if on { g.glyph('\u{E73E}', r(at, a.y, 11.0, a.h), 11.0, INK); at += 16.0 }
+                        g.text(&name, r(at, a.y, nw, a.h), 13.0, on, Align::Left, INK);
+                        if mine { g.circle(at + nw + 7.0, a.y + a.h / 2.0, 2.8, Paint::Fill, 0xFFFFFFFF) }
+                        ring(a, act);
+                        hits.push((a, act));
                     }
-                    y += player::VIDEO.len().div_ceil(3) as f32 * 33.0 + 8.0;
-                    let a = r(x + 10.0, y, 150.0, 32.0);
-                    flat(g, a, if s.video_types.len() < player::VIDEO.len() { "Marcar todos" } else { "Desmarcar todos" }, hover == Some(Act::AllExt));
+                    let a = r(x, y + 5.0 * 41.0 + 4.0, 132.0, 32.0);
+                    flat(g, a, if s.video_types.len() < player::VIDEO.len() { "Marcar todos" } else { "Desmarcar todos" }, hover == Some(Act::AllExt), false);
                     ring(a, Act::AllExt);
                     hits.push((a, Act::AllExt));
-                    y += 40.0;
+                    g.circle(a.x + a.w + 17.0, a.y + 16.0, 2.8, Paint::Fill, 0xFFFFFFFF);
+                    g.text("ya se abre con VibePlayer", r(a.x + a.w + 27.0, a.y, 200.0, 32.0), 12.0, false, Align::Left, SOFT);
                 }
                 Row::Associate => {
-                    let a = r(x + 10.0, y + 2.0, cw - 20.0, 32.0);
-                    flat(g, a, "Usar VibePlayer para los marcados", hover == Some(Act::Associate));
+                    let a = r(x, y + 9.0, iw, 34.0);
+                    flat(g, a, "Usar VibePlayer para los marcados", hover == Some(Act::Associate), true);
                     ring(a, Act::Associate);
                     hits.push((a, Act::Associate));
-                    y += 44.0;
                 }
-                Row::Note(t) => { g.text(t, r(x + 10.0, y, cw - 10.0, 20.0), 12.0, false, Align::Left, SOFT); y += 20.0 }
-                Row::Update => { let a = r(x + 10.0, y + 2.0, cw - 20.0, 32.0); flat(g, a, update, on); ring(a, act); hits.push((a, act)); y += 40.0 }
-                Row::Folder => { let a = r(x + 10.0, y, cw - 20.0, 32.0); flat(g, a, &s.capture_folder, on); ring(a, act); hits.push((a, act)); y += 40.0 }
+                Row::Note(t) => g.text(t, r(x, y, iw, 19.0), 12.0, false, Align::Left, SOFT),
+                Row::Update => side(&update.0, update.1),
+                Row::Folder => side(&s.capture_folder, "Cambiar…"),
             }
+            y += high;
         }
     }
-    for (i, (t, a)) in [("Aceptar", Act::Accept), ("Cancelar", Act::Cancel)].into_iter().enumerate() {
-        let b = r(w - 208.0 + 100.0 * i as f32, h - 42.0, 98.0, 32.0);
-        flat(g, b, t, hover == Some(a));
+    for (i, (t, a)) in [("Cancelar", Act::Cancel), ("Aceptar", Act::Accept)].into_iter().enumerate() {
+        let b = r(w - 26.0 - 206.0 + 108.0 * i as f32, h - 54.0, 98.0, 36.0);
+        flat(g, b, t, hover == Some(a), i == 1);
         ring(b, a);
         hits.push((b, a));
     }
-    let x = r(w - 46.0, 0.0, 46.0, 30.0);
-    if hover == Some(Act::Cancel) { g.rect(x, 0x14FFFFFF) }
-    g.icon(CROSS, r(x.x + 17.0, 9.0, 12.0, 12.0), 22.0, Paint::Stroke(1.9), SOFT);
+    let x = r(w - 58.0, 17.0, 32.0, 32.0);
+    g.pill(x, 16.0, if hover == Some(Act::Cancel) { 0x33FFFFFF } else { 0x1FFFFFFF });
+    g.glyph('\u{E8BB}', x, 11.0, INK);
     hits.insert(0, (x, Act::Cancel));
     hits
 }
-fn flat(g: &Gfx, a: R, t: &str, hover: bool) {
-    g.rect(a, if hover { 0x3DFFFFFF } else { 0x24FFFFFF });
-    g.text(t, r(a.x + 8.0, a.y, a.w - 16.0, a.h), 13.0, false, Align::Center, INK);
+fn flat(g: &Gfx, a: R, t: &str, hover: bool, main: bool) {
+    g.pill(a, a.h / 2.0, match (main, hover) { (true, false) => ACCENT, (true, true) => 0xFFFF5C86, (_, true) => 0x3DFFFFFF, _ => 0x1FFFFFFF });
+    g.text(t, r(a.x + 8.0, a.y, a.w - 16.0, a.h), 13.0, main, Align::Center, INK);
 }

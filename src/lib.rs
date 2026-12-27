@@ -1,6 +1,7 @@
 pub mod app;
 pub mod assoc;
 pub mod gfx;
+pub mod glass;
 pub mod mpv;
 pub mod player;
 pub mod settings;

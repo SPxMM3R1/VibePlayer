@@ -55,7 +55,7 @@ impl Default for Settings {
             aspect: s("Original"), channels: s("Automático"), bitstream: false, audio_delay: 0, sub_font: s("Agency FB"),
             sub_size: s("Normal"), sub_color: s("Amarillo"), sub_codepage: s("Automática"), sub_auto: true, sub_delay: 0,
             smooth: false, detail: false, light: false, audio_boost: false, auto_hdr: false, auto_update: true, volume: 70.0,
-            window_width: 960.0, window_height: 568.0, maximized: false, video_types: crate::player::VIDEO.iter().map(|e| e.to_string()).collect(),
+            window_width: 960.0, window_height: 540.0, maximized: false, video_types: crate::player::VIDEO.iter().map(|e| e.to_string()).collect(),
         }
     }
 }

@@ -11,6 +11,7 @@ pub const fn r(x: f32, y: f32, w: f32, h: f32) -> R { R { x, y, w, h } }
 impl R {
     pub fn has(&self, x: f32, y: f32) -> bool { x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h }
     pub fn inset(&self, d: f32) -> R { r(self.x + d, self.y + d, self.w - 2.0 * d, self.h - 2.0 * d) }
+    pub fn mid(&self) -> (f32, f32) { (self.x + self.w / 2.0, self.y + self.h / 2.0) }
     fn d2d(&self) -> D2D_RECT_F { D2D_RECT_F { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + self.h } }
 }
 
@@ -38,6 +39,9 @@ pub struct Gfx {
     font: RefCell<String>,
     formats: RefCell<HashMap<(u32, bool), IDWriteTextFormat>>,
     shapes: RefCell<HashMap<&'static str, ID2D1PathGeometry>>,
+    /// Fuente de iconos de Windows: Fluent en Windows 11, MDL2 en Windows 10.
+    symbols: HSTRING,
+    glyphs: RefCell<HashMap<u32, IDWriteTextFormat>>,
 }
 
 pub struct Surface { swap: IDXGISwapChain1, _target: IDCompositionTarget, _visual: IDCompositionVisual, bitmap: Option<ID2D1Bitmap1>, size: (u32, u32) }
@@ -59,7 +63,12 @@ impl Gfx {
                 dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() }, None)?;
             let write: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let own = Self::fonts(&write).ok();
-            Ok(Gfx { d2d, dxgi: dev.GetAdapter()?.GetParent()?, comp: DCompositionCreateDevice(&dev)?, d3d, dc, brush, round, write, own,
+            let mut system = None;
+            write.GetSystemFontCollection(false, &mut system, false)?;
+            let (mut i, mut found) = (0, BOOL(0));
+            if let Some(c) = system { let _ = c.FindFamilyName(w!("Segoe Fluent Icons"), &mut i, &mut found); }
+            let symbols = HSTRING::from(if found.as_bool() { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" });
+            Ok(Gfx { symbols, glyphs: Default::default(), d2d, dxgi: dev.GetAdapter()?.GetParent()?, comp: DCompositionCreateDevice(&dev)?, d3d, dc, brush, round, write, own,
                 font: RefCell::new(font.into()), formats: Default::default(), shapes: Default::default() })
         }
     }
@@ -83,14 +92,14 @@ impl Gfx {
         self.own.as_ref().is_some_and(|c| unsafe { c.FindFamilyName(&HSTRING::from(name), &mut i, &mut found) }.is_ok() && found.as_bool())
     }
 
-    pub fn surface(&self, hwnd: HWND, size: (u32, u32)) -> Result<Surface> {
+    /// `above`: el dibujo va sobre el vidrio o las ventanas hijas de esa misma ventana.
+    pub fn surface(&self, hwnd: HWND, size: (u32, u32), above: bool) -> Result<Surface> {
         let size = (size.0.max(1), size.1.max(1));
         unsafe {
             let swap = self.dxgi.CreateSwapChainForComposition(&self.d3d, &DXGI_SWAP_CHAIN_DESC1 { Width: size.0, Height: size.1, Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT, BufferCount: 2, Scaling: DXGI_SCALING_STRETCH,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED, ..Default::default() }, None)?;
-            // Sin "topmost": así el video, que es una ventana hija, queda por encima.
-            let target = self.comp.CreateTargetForHwnd(hwnd, false)?;
+            let target = self.comp.CreateTargetForHwnd(hwnd, above)?;
             let visual = self.comp.CreateVisual()?;
             visual.SetContent(&swap)?;
             target.SetRoot(&visual)?;
@@ -130,7 +139,28 @@ impl Gfx {
 
     fn ink(&self, c: u32) -> &ID2D1SolidColorBrush { unsafe { self.brush.SetColor(&color(c)) }; &self.brush }
     pub fn rect(&self, a: R, c: u32) { unsafe { self.dc.FillRectangle(&a.d2d(), self.ink(c)) } }
-    pub fn frame(&self, a: R, width: f32, c: u32) { unsafe { self.dc.DrawRectangle(&a.inset(width / 2.0).d2d(), self.ink(c), width, None) } }
+    /// Rectángulo con esquinas curvas.
+    pub fn pill(&self, a: R, radius: f32, c: u32) { unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: a.d2d(), radiusX: radius, radiusY: radius }, self.ink(c)) } }
+    pub fn outline(&self, a: R, radius: f32, width: f32, c: u32) {
+        let radius = radius - width / 2.0;
+        unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: a.inset(width / 2.0).d2d(), radiusX: radius, radiusY: radius }, self.ink(c), width, None) }
+    }
+    /// Icono de la fuente de Windows, centrado en `a`.
+    pub fn glyph(&self, ch: char, a: R, size: f32, c: u32) { let _ = unsafe { self.symbol(ch, a, size, c) }; }
+    unsafe fn symbol(&self, ch: char, a: R, size: f32, c: u32) -> Result<()> {
+        let key = (size * 10.0) as u32;
+        let old = self.glyphs.borrow().get(&key).cloned();
+        let f = match old { Some(f) => f, None => {
+            let f = self.write.CreateTextFormat(&self.symbols, None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("es"))?;
+            f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            self.glyphs.borrow_mut().insert(key, f.clone());
+            f
+        } };
+        let l = self.write.CreateTextLayout(&[ch as u16], &f, a.w, a.h)?;
+        self.dc.DrawTextLayout(p(a.x, a.y), &l, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_NONE);
+        Ok(())
+    }
     pub fn circle(&self, x: f32, y: f32, radius: f32, paint: Paint, c: u32) {
         let e = D2D1_ELLIPSE { point: p(x, y), radiusX: radius, radiusY: radius };
         unsafe { match paint { Paint::Fill => self.dc.FillEllipse(&e, self.ink(c)), Paint::Stroke(w) => self.dc.DrawEllipse(&e, self.ink(c), w, None) } }

@@ -2,8 +2,9 @@
 
 Reproductor de video minimalista para Windows, hecho con Rust y [libmpv](https://mpv.io).
 
-- El video ocupa la ventana y los controles aparecen solo al mover el cursor.
-- Mica en las ventanas y acrílico sobre el video (Windows 11 22H2 o posterior).
+- El video ocupa toda la ventana, siempre en 16:9, y los controles flotan sobre él solo al mover el cursor.
+- Sin barra superior: el título y los botones de la ventana están en el panel de controles.
+- Paneles curvos de vidrio sobre el video (Windows 11; en Windows 10 son translúcidos, sin desenfoque).
 - Video HDR directo y, si quieres, videos normales llevados a HDR en monitores compatibles.
 - Decodificación por GPU, con selector: D3D11VA, NVDEC, Vulkan Video, D3D12VA, DXVA2 o procesador.
 - Subtítulos, capítulos, capturas y lista de reproducción.
@@ -19,7 +20,7 @@ Para abrir tus videos siempre con VibePlayer, elige los formatos en Configuraci�
 
 ## Actualizaciones
 
-VibePlayer consulta las versiones de este repositorio como máximo cada 12 horas. Si hay una nueva, la descarga, comprueba su huella SHA-256 y la instala al cerrar la aplicación, sin interrumpir el video. También puedes instalarla al momento desde la barra de título. Se desactiva en Configuración → General. La consulta no envía datos personales ni de tus archivos.
+VibePlayer consulta las versiones de este repositorio como máximo cada 12 horas. Si hay una nueva, la descarga, comprueba su huella SHA-256 y la instala al cerrar la aplicación, sin interrumpir el video. También puedes instalarla al momento desde el botón que aparece sobre los controles. Se desactiva en Configuración → General. La consulta no envía datos personales ni de tus archivos.
 
 ## Compilar
 

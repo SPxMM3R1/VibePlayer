@@ -1,4 +1,4 @@
-//! Utilidades de Windows: rutas, diálogos y fondos Mica o acrílico.
+//! Utilidades de Windows: rutas, diálogos y fondo Mica.
 use std::path::PathBuf;
 use windows::core::{Result, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
@@ -17,11 +17,18 @@ pub fn timestamp() -> String {
     let t = unsafe { GetLocalTime() };
     format!("{:04}-{:02}-{:02} {:02}.{:02}.{:02}.{:03}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds)
 }
+/// Duración de un video en segundos, según las propiedades que muestra el Explorador.
+pub fn video_length(path: &str) -> Option<f64> {
+    use windows::core::GUID;
+    const DURATION: PropertiesSystem::PROPERTYKEY = PropertiesSystem::PROPERTYKEY { fmtid: GUID::from_u128(0x64440490_4C8B_11D1_8B70_080036B11A03), pid: 3 };
+    let item: IShellItem2 = unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }.ok()?;
+    unsafe { item.GetUInt64(&DURATION) }.ok().map(|t| t as f64 / 1e7)
+}
 /// Orden natural, como el Explorador: "2" va antes que "10".
 pub fn natural(a: &str, b: &str) -> std::cmp::Ordering { unsafe { StrCmpLogicalW(&HSTRING::from(a), &HSTRING::from(b)) }.cmp(&0) }
 
 #[derive(Clone, Copy)]
-pub enum Backdrop { None = 1, Mica = 2, Acrylic = 3 }
+pub enum Backdrop { None = 1, Mica = 2 }
 
 pub fn decorate(h: HWND, kind: Backdrop) {
     let set = |a: i32, v: i32| unsafe { let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(a), &v as *const _ as _, 4); };
