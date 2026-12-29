@@ -3,7 +3,7 @@
 //! La ventana se abre fuera de la pantalla y no toma el foco. Con VIBEPLAYER_CAPTURAS=carpeta, además
 //! se muestra unos segundos y guarda imágenes.
 use std::{cell::Cell, path::{Path, PathBuf}, process::Command};
-use vibeplayer::{app::{self, Act, Mouse, Options}, player::Notice, settings::{Settings, FONTS}, win};
+use vibeplayer::{app::{self, Act, Mouse, Options}, player::Notice, settings::{Settings, BACKDROPS, FONTS}, win};
 use windows::{Win32::{Foundation::*, Graphics::Gdi::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
 
 thread_local!(static BAD: Cell<u32> = const { Cell::new(0) });
@@ -132,10 +132,14 @@ fn main() {
     click(false, Act::Row(0, 1)); ok("desplegable de fuentes", is!(|a| a.popups.len() == 1 && a.popups[0].items.len() == FONTS.len()), "");
     for _ in 0..3 { key(VK_DOWN, false) } key(VK_RETURN, false);
     ok("cambia la fuente", is!(|a| a.player.settings.ui_font == FONTS[2]), app::with(|a| a.player.settings.ui_font.clone()));
+    click(false, Act::Row(0, 2));
+    ok("desplegable de fondo", is!(|a| a.popups.len() == 1 && a.popups[0].items.len() == BACKDROPS.len()), "");
+    for _ in 0..2 { key(VK_DOWN, false) } key(VK_RETURN, false);
+    ok("cambia el fondo", is!(|a| a.player.settings.window_backdrop == "Mica"), app::with(|a| a.player.settings.window_backdrop.clone()));
     click(false, Act::Tab(3)); click(false, Act::Row(0, 3)); for _ in 0..3 { key(VK_DOWN, false) } key(VK_RETURN, false);
     ok("color de subtítulos", prop("sub-color").to_uppercase().contains("8FE3FF"), prop("sub-color"));
     click(false, Act::Cancel);
-    ok("cancelar deshace", is!(|a| a.config.is_none() && a.player.settings.ui_font == FONTS[0] && !a.player.settings.auto_next) && !prop("sub-color").to_uppercase().contains("8FE3FF"), prop("sub-color"));
+    ok("cancelar deshace", is!(|a| a.config.is_none() && a.player.settings.ui_font == FONTS[0] && !a.player.settings.auto_next && a.player.settings.window_backdrop == "Acrílico") && !prop("sub-color").to_uppercase().contains("8FE3FF"), prop("sub-color"));
     for (name, want, ctx) in [("D3D11VA", "d3d11va", "d3d11"), ("NVDEC (NVIDIA)", "nvdec", "winvk"), ("Vulkan Video", "vulkan", "winvk"), ("D3D12VA (copia)", "d3d12va-copy", "d3d11"),
         ("DXVA2 (copia)", "dxva2-copy", "d3d11"), ("Procesador", "no", "d3d11"), ("Automático", "d3d11va", "d3d11")] {
         // Con el video en marcha, desde el desplegable de Configuración.

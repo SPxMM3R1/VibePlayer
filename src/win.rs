@@ -27,21 +27,36 @@ pub fn video_length(path: &str) -> Option<f64> {
 /// Orden natural, como el Explorador: "2" va antes que "10".
 pub fn natural(a: &str, b: &str) -> std::cmp::Ordering { unsafe { StrCmpLogicalW(&HSTRING::from(a), &HSTRING::from(b)) }.cmp(&0) }
 
-#[derive(Clone, Copy)]
-pub enum Backdrop { None = 1, Mica = 2 }
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Backdrop { None = 1, Mica = 2, Acrylic = 3 }
 
-pub fn decorate(h: HWND, kind: Backdrop) {
+/// Aplica un material de fondo de Windows 11. Devuelve `false` si el sistema no lo admite.
+pub fn backdrop(h: HWND, kind: Backdrop) -> bool {
+    if matches!(kind, Backdrop::None) { return false }
+    let v = kind as i32;
+    unsafe {
+        if DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(38), &v as *const _ as _, 4).is_err() { return false }
+        let mut current = 0i32;
+        DwmGetWindowAttribute(h, DWMWINDOWATTRIBUTE(38), &mut current as *mut _ as _, 4).is_ok() && current == v
+    }
+}
+
+/// Configura la ventana y su material de fondo. Devuelve si el material quedó aplicado.
+pub fn decorate(h: HWND, kind: Backdrop) -> bool {
     let set = |a: i32, v: i32| unsafe { let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(a), &v as *const _ as _, 4); };
     set(20, 1); // modo oscuro
     set(33, 1); // esquinas cuadradas
     set(34, 0xFFFFFFFEu32 as i32); // sin la línea clara que Windows dibuja en el borde
-    if matches!(kind, Backdrop::None) { return }
+    if matches!(kind, Backdrop::None) { return false }
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(h, &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 });
-        set(38, kind as i32);
+    }
+    let ok = backdrop(h, kind);
+    unsafe {
         // El efecto se apaga en ventanas sin foco; aquí se enciende desde el principio.
         SendMessageW(h, WM_NCACTIVATE, WPARAM(1), LPARAM(-1));
     }
+    ok
 }
 
 /// (pantalla completa, área de trabajo) del monitor donde está la ventana.

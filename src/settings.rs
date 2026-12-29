@@ -3,11 +3,15 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub const FONTS: [&str; 7] = ["Google Sans", "Segoe UI Variable (WinUI)", "Inter", "Geist", "Manrope", "Figtree", "DM Sans"];
+/// Fondos de la ventana vacía. "Oscuro" conserva el arte de siempre.
+pub const BACKDROPS: [&str; 3] = ["Acrílico", "Mica", "Oscuro"];
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct Settings {
     pub ui_font: String,
+    /// Acrílico o Mica muestran el escritorio esmerilado; Oscuro usa el arte de la app.
+    pub window_backdrop: String,
     pub on_top: bool,
     pub app_fullscreen: bool,
     pub auto_next: bool,
@@ -50,7 +54,7 @@ impl Default for Settings {
     fn default() -> Self {
         let s = String::from;
         Settings {
-            ui_font: s(FONTS[0]), on_top: false, app_fullscreen: false, auto_next: false, resume: false, play_fullscreen: false,
+            ui_font: s(FONTS[0]), window_backdrop: s("Acrílico"), on_top: false, app_fullscreen: false, auto_next: false, resume: false, play_fullscreen: false,
             exact_seek: false, step: s("10 s"), capture_folder: crate::win::pictures(), decoder: s("Automático"), hardware: true, deinterlace: s("Auto"),
             aspect: s("Original"), channels: s("Automático"), bitstream: false, audio_delay: 0, sub_font: s("Agency FB"),
             sub_size: s("Normal"), sub_color: s("Amarillo"), sub_codepage: s("Automática"), sub_auto: true, sub_delay: 0,
@@ -81,6 +85,13 @@ impl Settings {
         if let Ok(t) = serde_json::to_string_pretty(self) { let _ = std::fs::write(dir.join("settings.json"), t); }
     }
     pub fn step_seconds(&self) -> f64 { self.step.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(10.0) }
+    pub fn backdrop(&self) -> crate::win::Backdrop {
+        use crate::win::Backdrop;
+        match self.window_backdrop.as_str() {
+            "Mica" | "Oscuro" => Backdrop::Mica,
+            _ => Backdrop::Acrylic,
+        }
+    }
 }
 
 #[cfg(test)]

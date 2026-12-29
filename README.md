@@ -5,6 +5,7 @@ Reproductor de video minimalista para Windows, hecho con Rust y [libmpv](https:/
 - El video ocupa toda la ventana, siempre en 16:9, y los controles flotan sobre él solo al mover el cursor.
 - Sin barra superior: el título y los botones de la ventana están en el panel de controles.
 - Paneles curvos de vidrio sobre el video (Windows 11; en Windows 10 son translúcidos, sin desenfoque).
+- La ventana vacía deja ver el escritorio esmerilado con Acrílico o Mica (Windows 11 22H2 o posterior); Acrílico difumina lo que haya detrás y Mica solo el fondo de escritorio. En el resto se usa el arte oscuro. Se elige en Configuración → General.
 - Video HDR directo y, si quieres, videos normales llevados a HDR en monitores compatibles.
 - Decodificación por GPU, con selector: D3D11VA, NVDEC, Vulkan Video, D3D12VA, DXVA2 o procesador.
 - Subtítulos, capítulos, capturas y lista de reproducción.

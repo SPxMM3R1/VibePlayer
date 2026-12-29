@@ -257,7 +257,8 @@ enum Row { Head(&'static str), Check(&'static str, Get<bool>), Pick(&'static str
 fn page(tab: usize) -> [Vec<Row>; 2] {
     use Row::*;
     match tab {
-        0 => [vec![Head("Apariencia"), Pick("Fuente de la aplicación", settings::FONTS.to_vec(), |s| &mut s.ui_font), Head("Configuración general"),
+        0 => [vec![Head("Apariencia"), Pick("Fuente de la aplicación", settings::FONTS.to_vec(), |s| &mut s.ui_font),
+                Pick("Fondo de la ventana", settings::BACKDROPS.to_vec(), |s| &mut s.window_backdrop), Head("Configuración general"),
                 Check("Siempre visible", |s| &mut s.on_top), Check("Iniciar la aplicación en pantalla completa", |s| &mut s.app_fullscreen), Head("Capturar fotograma"), Folder],
             vec![Head("Reproducir"), Check("Pasar solo al siguiente video", |s| &mut s.auto_next), Check("Reanudar donde quedó", |s| &mut s.resume),
                 Check("Iniciar la reproducción en pantalla completa", |s| &mut s.play_fullscreen), Check("Búsqueda exacta (más lenta)", |s| &mut s.exact_seek),
@@ -303,6 +304,8 @@ pub struct App {
     /// Vidrio de las piezas que dibuja la ventana de controles, con el radio de sus esquinas.
     glass: Vec<(HWND, R, Option<Pane>, f32)>,
     blur: Option<Glass>,
+    /// El sistema admite el material de fondo elegido (Acrílico o Mica).
+    backdrop_ok: bool,
     pub list: Option<List>,
     pub config: Option<Config>,
     pub popups: Vec<Popup>,
@@ -373,7 +376,7 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         let a = RECT { left: x, top: y, right: x + ww, bottom: y + hh };
         let main = create(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, FRAME, MAIN_CLASS, "VibePlayer", a, HWND::default()).map_err(e)?;
         MAIN.set(id(main));
-        win::decorate(main, Backdrop::Mica);
+        let backdrop_ok = win::decorate(main, settings.backdrop());
         let _ = SetWindowPos(main, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         let stage = create(WINDOW_EX_STYLE(0), WS_CHILD | WS_CLIPCHILDREN | WINDOW_STYLE(4), w!("STATIC"), "", RECT { left: 0, top: 0, right: 10, bottom: 10 }, main).map_err(e)?;
         let blur = Glass::new().ok();
@@ -392,7 +395,7 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         let (volume, on_top, full, max) = (settings.volume, settings.on_top, settings.app_fullscreen, settings.maximized);
         let mut player = Player::new(settings);
         if !files.is_empty() { player.open(files) }
-        let app = App { gfx, player, main: Win { above: false, ..Win::new(main) }, over: Win::new(over), stage, glass, blur, list: None, config: None, popups: vec![], panel: true, open: Open::None, info: None, osd: None,
+        let app = App { gfx, player, main: Win { above: false, ..Win::new(main) }, over: Win::new(over), stage, glass, blur, backdrop_ok, list: None, config: None, popups: vec![], panel: true, open: Open::None, info: None, osd: None,
             tip: None, tip_on: false, down: None, before: Default::default(), opts, placed: Default::default(), update: Status::Idle, restart: false, launched: std::time::Instant::now(), defaults: vec![], lengths: HashMap::new(), lift: 0 };
         APP.with(|c| *c.borrow_mut() = Some(app));
         send(Ev::Layout);
@@ -1063,10 +1066,14 @@ impl App {
     }
     /// Cambia los ajustes y los aplica al momento.
     pub fn edit(&mut self, f: impl FnOnce(&mut Settings)) {
-        let top = self.player.settings.on_top;
+        let (top, backdrop, cover) = (self.player.settings.on_top, self.player.settings.backdrop(), self.player.settings.window_backdrop.clone());
         f(&mut self.player.settings);
         let s = &self.player.settings;
         if s.on_top != top { self.top(s.on_top) }
+        if s.backdrop() != backdrop || s.window_backdrop != cover {
+            self.backdrop_ok = win::backdrop(self.main.h, s.backdrop());
+            self.main.dirty = true;
+        }
         self.gfx.set_font(&s.ui_font);
         self.player.apply();
         self.over.dirty = true;
@@ -1152,16 +1159,10 @@ impl App {
         self.after(T_TIP, 200);
     }
 
-    /// Fondo de la ventana sin video; el panel lo desenfoca.
+    /// Fondo de la ventana sin video: el escritorio esmerilado o, si no hay material, el arte de reserva.
     fn draw_idle(&self, g: &Gfx, w: f32, h: f32) {
-        g.idle_art(r(0.0, 0.0, w, h));
-        let y = ((h - BELOW - 250.0) / 2.0).max(6.0);
-        let c = r(w / 2.0 - 74.0, y, 148.0, 148.0);
-        g.pill(c, 74.0, 0x24FFFFFF);
-        g.outline(c, 74.0, 1.0, LINE);
-        g.icon("M4 10Q4 0 13 5L55 29Q63 35 55 41L13 65Q4 70 4 60Z", r(c.x + 49.0, c.y + 39.0, 62.0, 62.0), 62.0, Paint::Fill, ACCENT);
-        g.text("VibePlayer", r(0.0, y + 164.0, w, 40.0), 30.0, true, Align::Center, INK);
-        g.text("Suelta un video aquí o pulsa Ctrl+O", r(0.0, y + 206.0, w, 22.0), 14.0, false, Align::Center, 0xFFE8EDF1);
+        // Sin texto ni icono centrales: con Acrílico/Mica se ve el escritorio; el arte queda para Oscuro y como reserva.
+        if !self.backdrop_ok || self.player.settings.window_backdrop == "Oscuro" { g.idle_art(r(0.0, 0.0, w, h)); }
     }
 
     fn draw_over(&self, g: &Gfx, w: f32, h: f32, hover: Option<Act>, mouse: (f32, f32)) -> Vec<(R, Act)> {
