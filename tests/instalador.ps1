@@ -27,7 +27,7 @@ public static class VibeVentana {
         IntPtr found = IntPtr.Zero;
         EnumWindows((h, l) => {
             var t = new StringBuilder(128); GetWindowText(h, t, 128);
-            if (t.ToString() != "Controles de VibePlayer") return true;
+            if (t.ToString() != "VibePlayer") return true;
             var c = new StringBuilder(128); GetClassName(h, c, 128);
             if (c.ToString() == "VibePlayer") { found = h; return false; }
             return true;

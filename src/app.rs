@@ -58,6 +58,19 @@ const WM_ENGINE: u32 = WM_APP + 1;
 fn id(h: HWND) -> isize { h.0 as isize }
 fn hwnd(i: isize) -> HWND { HWND(i as _) }
 
+/// Pone o quita una ventana de la barra de tareas. Windows exige ocultarla y mostrarla para que lo note.
+fn taskbar(h: HWND, on: bool) {
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        let want = if on { (style & !WS_EX_TOOLWINDOW.0) | WS_EX_APPWINDOW.0 } else { (style & !WS_EX_APPWINDOW.0) | WS_EX_TOOLWINDOW.0 };
+        if want == style { return }
+        let visible = IsWindowVisible(h).as_bool();
+        if visible { let _ = ShowWindow(h, SW_HIDE); }
+        SetWindowLongPtrW(h, GWL_EXSTYLE, want as isize);
+        if visible { let _ = ShowWindow(h, SW_SHOWNOACTIVATE); }
+    }
+}
+
 pub fn send(ev: Ev) {
     QUEUE.with(|q| q.borrow_mut().push_back(ev));
     loop {
@@ -394,7 +407,8 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
             glass.push((h, R::default(), blur.as_ref().and_then(|b| b.pane(h).ok()), radius));
         }
         // La barra es la única ventana activable sin vídeo; con vídeo, WM_MOUSEACTIVATE le quita el foco.
-        let over = create(WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, CLASS, "Controles de VibePlayer", a, main).map_err(e)?;
+        // Sin vídeo la barra ocupa la entrada de la barra de tareas; al reproducir se la cede a la ventana principal.
+        let over = create(WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, CLASS, "VibePlayer", a, main).map_err(e)?;
         OVERLAY.set(id(over));
         win::decorate(over, Backdrop::None);
         DragAcceptFiles(over, true);
@@ -585,6 +599,7 @@ impl App {
         if show == self.main_shown { return }
         let h = self.main.h;
         if show {
+            taskbar(self.over.h, false);
             unsafe {
                 if self.zoomed { let _ = ShowWindow(h, SW_SHOWMAXIMIZED); }
                 else if self.opts.activate { let _ = ShowWindow(h, SW_SHOW); }
@@ -598,6 +613,7 @@ impl App {
             if self.opts.activate { unsafe { let _ = SetForegroundWindow(h); } }
         } else {
             unsafe { self.zoomed = IsZoomed(h).as_bool(); let _ = ShowWindow(h, SW_HIDE); }
+            taskbar(self.over.h, true);
             self.main_shown = false;
             self.over.dirty = true;
             if self.opts.activate { unsafe { let _ = SetForegroundWindow(self.over.h); } }

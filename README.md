@@ -5,7 +5,7 @@ Reproductor de video minimalista para Windows, hecho con Rust y [libmpv](https:/
 - El video ocupa toda la ventana, siempre en 16:9, y los controles flotan sobre él solo al mover el cursor.
 - Sin barra superior: el título y los botones de la ventana están en el panel de controles.
 - Paneles curvos de vidrio sobre el video (Windows 11; en Windows 10 son translúcidos, sin desenfoque).
-- Sin vídeo no hay ventana: solo flota la barra de controles. Al abrir un vídeo aparece la ventana en su tamaño y posición de siempre; al detenerlo, vuelve a quedar solo la barra.
+- Sin vídeo no hay ventana: solo flota la barra de controles, con el icono de VibePlayer en la barra de tareas. Al abrir un vídeo aparece la ventana en su tamaño y posición de siempre; al detenerlo, vuelve a quedar solo la barra.
 - Video HDR directo y, si quieres, videos normales llevados a HDR en monitores compatibles.
 - Decodificación por GPU, con selector: D3D11VA, NVDEC, Vulkan Video, D3D12VA, DXVA2 o procesador.
 - Subtítulos, capítulos, capturas y lista de reproducción.
