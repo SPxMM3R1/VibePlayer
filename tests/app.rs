@@ -3,7 +3,7 @@
 //! La ventana se abre fuera de la pantalla y no toma el foco. Con VIBEPLAYER_CAPTURAS=carpeta, además
 //! se muestra unos segundos y guarda imágenes.
 use std::{cell::Cell, path::{Path, PathBuf}, process::Command};
-use vibeplayer::{app::{self, Act, Mouse, Options}, player::Notice, settings::{Settings, BACKDROPS, FONTS}, win};
+use vibeplayer::{app::{self, Act, Mouse, Options}, player::Notice, settings::{Settings, FONTS}, win};
 use windows::{Win32::{Foundation::*, Graphics::Gdi::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
 
 thread_local!(static BAD: Cell<u32> = const { Cell::new(0) });
@@ -70,6 +70,7 @@ fn main() {
     let time = || app::with(|a| a.player.time);
     macro_rules! is { ($f:expr) => { app::with(|a: &mut app::App| { let f: fn(&mut app::App) -> bool = $f; f(a) }) } }
     let prop = |n: &str| app::with(|a| a.player.mpv.as_ref().unwrap().get(n)).unwrap_or_default();
+    ok("ventana visible con video", is!(|a| unsafe { IsWindowVisible(a.main.h).as_bool() }), "");
 
     let t = time(); key(VK_RIGHT, false); ok("derecha", time() - t > 8.0, time() - t);
     let t = time(); key(VK_LEFT, false); ok("izquierda", time() - t < -7.0, time() - t);
@@ -132,14 +133,10 @@ fn main() {
     click(false, Act::Row(0, 1)); ok("desplegable de fuentes", is!(|a| a.popups.len() == 1 && a.popups[0].items.len() == FONTS.len()), "");
     for _ in 0..3 { key(VK_DOWN, false) } key(VK_RETURN, false);
     ok("cambia la fuente", is!(|a| a.player.settings.ui_font == FONTS[2]), app::with(|a| a.player.settings.ui_font.clone()));
-    click(false, Act::Row(0, 2));
-    ok("desplegable de fondo", is!(|a| a.popups.len() == 1 && a.popups[0].items.len() == BACKDROPS.len()), "");
-    for _ in 0..2 { key(VK_DOWN, false) } key(VK_RETURN, false);
-    ok("cambia el fondo", is!(|a| a.player.settings.window_backdrop == "Mica"), app::with(|a| a.player.settings.window_backdrop.clone()));
     click(false, Act::Tab(3)); click(false, Act::Row(0, 3)); for _ in 0..3 { key(VK_DOWN, false) } key(VK_RETURN, false);
     ok("color de subtítulos", prop("sub-color").to_uppercase().contains("8FE3FF"), prop("sub-color"));
     click(false, Act::Cancel);
-    ok("cancelar deshace", is!(|a| a.config.is_none() && a.player.settings.ui_font == FONTS[0] && !a.player.settings.auto_next && a.player.settings.window_backdrop == "Acrílico") && !prop("sub-color").to_uppercase().contains("8FE3FF"), prop("sub-color"));
+    ok("cancelar deshace", is!(|a| a.config.is_none() && a.player.settings.ui_font == FONTS[0] && !a.player.settings.auto_next) && !prop("sub-color").to_uppercase().contains("8FE3FF"), prop("sub-color"));
     for (name, want, ctx) in [("D3D11VA", "d3d11va", "d3d11"), ("NVDEC (NVIDIA)", "nvdec", "winvk"), ("Vulkan Video", "vulkan", "winvk"), ("D3D12VA (copia)", "d3d12va-copy", "d3d11"),
         ("DXVA2 (copia)", "dxva2-copy", "d3d11"), ("Procesador", "no", "d3d11"), ("Automático", "d3d11va", "d3d11")] {
         // Con el video en marcha, desde el desplegable de Configuración.
@@ -235,8 +232,17 @@ fn main() {
         half(680, 383); app::with(|a| a.show_panel()); save(main, "h-minima"); key(VK_L, false); half(1100, 619);
         app::with(|a| { a.update = vibeplayer::update::Status::Available("9.9.9".into()); a.act(Act::Stop); a.repaint() }); save(main, "i-inicio"); go(-20000);
     }
+    let before_size = app::with(|a| win::client(a.over.h));
     app::with(|a| a.player.open(vec![d.join("malo.mp4").to_string_lossy().into()]));
     ok("archivo inválido", wait(3000, |a| !a.player.loaded && matches!(a.osd, Some(Notice::Text(_)))), app::with(|a| format!("{:?}", a.osd)));
+    ok("sin video solo queda la barra", is!(|a| !unsafe { IsWindowVisible(a.main.h).as_bool() } && unsafe { IsWindowVisible(a.over.h).as_bool() }), "");
+    ok("el tamaño no cambia sin video", app::with(|a| { let r = win::window_rect(a.main.h); win::client(a.over.h) == before_size && ((r.right - r.left), (r.bottom - r.top)) == before_size }), format!("{:?}", before_size));
+    key(VK_S, true);
+    ok("configuración sin video", is!(|a| a.config.is_some() && !unsafe { IsWindowVisible(a.main.h).as_bool() }), "");
+    click(false, Act::Cancel);
+    app::with(|a| a.player.open(vec![v.join("Prueba 1.mp4").to_string_lossy().into()]));
+    ok("la ventana vuelve con el video", wait(5000, |a| a.player.loaded && unsafe { IsWindowVisible(a.main.h).as_bool() }), "");
+    ok("mismo tamaño al volver", app::with(|a| { let r = win::window_rect(a.main.h); ((r.right - r.left), (r.bottom - r.top)) == before_size }), "");
     app::with(|a| a.quit());
     ok("guarda al salir", data.join("settings.json").exists(), "");
     println!("fallos: {}", BAD.get());

@@ -48,6 +48,9 @@ thread_local! {
     static CONFIG: Cell<isize> = const { Cell::new(0) };
     static FULL: Cell<bool> = const { Cell::new(false) };
     static CURSOR: Cell<Option<PCWSTR>> = const { Cell::new(Some(IDC_ARROW)) };
+    static READY: Cell<bool> = const { Cell::new(false) };
+    /// Zonas activas de la barra; fuera de ellas los clics atraviesan la ventana cuando no hay vídeo.
+    static OVER_HITS: RefCell<Vec<R>> = const { RefCell::new(Vec::new()) };
 }
 static FROM_ENGINE: Mutex<VecDeque<Ev>> = Mutex::new(VecDeque::new());
 const WM_ENGINE: u32 = WM_APP + 1;
@@ -120,6 +123,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     (true, ..) => HTLEFT, (_, true, ..) => HTRIGHT, (_, _, true, _) => HTTOP, (.., true) => HTBOTTOM, _ => HTCLIENT };
                 if hit != HTCLIENT { return LRESULT(hit as _) }
             }
+            if over && !IsWindowVisible(hwnd(MAIN.get())).as_bool() && !OVER_HITS.with(|h| h.borrow().iter().any(|a| a.has(x, y))) { return LRESULT(HTTRANSPARENT as _) }
             return LRESULT(if config && y < 56.0 && x < ww - 64.0 { HTCAPTION } else { HTCLIENT } as _);
         }
         WM_GETMINMAXINFO if main => {
@@ -152,8 +156,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             SetCursor(CURSOR.get().map(|c| LoadCursorW(None, c).unwrap_or_default()).unwrap_or_default());
             return LRESULT(1);
         }
-        // El teclado se queda en la ventana principal: ni los controles ni los menús toman el foco.
-        WM_MOUSEACTIVATE if !(main || config) => return LRESULT(MA_NOACTIVATE as _),
+        // Con vídeo el teclado se queda en la ventana principal; sin él, la barra es la única ventana activable.
+        WM_MOUSEACTIVATE if !(main || config) && !(over && !IsWindowVisible(hwnd(MAIN.get())).as_bool()) => return LRESULT(MA_NOACTIVATE as _),
         WM_ACTIVATE if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE => { send(Ev::Inactive); return def() }
         WM_NCLBUTTONDOWN => { send(Ev::Inactive); return def() }
         WM_KEYDOWN => { send(Ev::Key(me, wp.0 as u16)); return LRESULT(0) }
@@ -180,6 +184,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_COPYDATA if main => {
             let d = &*(lp.0 as *const COPYDATASTRUCT);
             if d.dwData != LAUNCH || d.cbData > 1 << 20 { return LRESULT(0) }
+            if !READY.get() { return LRESULT(0) }
             let bytes = if d.cbData == 0 { &[][..] } else { std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize) };
             let Ok(files) = serde_json::from_slice(bytes) else { return LRESULT(0) };
             send(Ev::Launched(files));
@@ -257,8 +262,7 @@ enum Row { Head(&'static str), Check(&'static str, Get<bool>), Pick(&'static str
 fn page(tab: usize) -> [Vec<Row>; 2] {
     use Row::*;
     match tab {
-        0 => [vec![Head("Apariencia"), Pick("Fuente de la aplicación", settings::FONTS.to_vec(), |s| &mut s.ui_font),
-                Pick("Fondo de la ventana", settings::BACKDROPS.to_vec(), |s| &mut s.window_backdrop), Head("Configuración general"),
+        0 => [vec![Head("Apariencia"), Pick("Fuente de la aplicación", settings::FONTS.to_vec(), |s| &mut s.ui_font), Head("Configuración general"),
                 Check("Siempre visible", |s| &mut s.on_top), Check("Iniciar la aplicación en pantalla completa", |s| &mut s.app_fullscreen), Head("Capturar fotograma"), Folder],
             vec![Head("Reproducir"), Check("Pasar solo al siguiente video", |s| &mut s.auto_next), Check("Reanudar donde quedó", |s| &mut s.resume),
                 Check("Iniciar la reproducción en pantalla completa", |s| &mut s.play_fullscreen), Check("Búsqueda exacta (más lenta)", |s| &mut s.exact_seek),
@@ -304,8 +308,6 @@ pub struct App {
     /// Vidrio de las piezas que dibuja la ventana de controles, con el radio de sus esquinas.
     glass: Vec<(HWND, R, Option<Pane>, f32)>,
     blur: Option<Glass>,
-    /// El sistema admite el material de fondo elegido (Acrílico o Mica).
-    backdrop_ok: bool,
     pub list: Option<List>,
     pub config: Option<Config>,
     pub popups: Vec<Popup>,
@@ -317,6 +319,11 @@ pub struct App {
     tip_on: bool,
     down: Option<(f32, f32)>,
     before: WINDOWPLACEMENT,
+    /// La ventana principal solo se muestra con vídeo cargado.
+    main_shown: bool,
+    shown_once: bool,
+    /// Si estaba maximizada al ocultarse, para restaurarla igual y conservar el tamaño fijado.
+    zoomed: bool,
     opts: Options,
     placed: RECT,
     pub update: Status,
@@ -376,7 +383,7 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         let a = RECT { left: x, top: y, right: x + ww, bottom: y + hh };
         let main = create(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, FRAME, MAIN_CLASS, "VibePlayer", a, HWND::default()).map_err(e)?;
         MAIN.set(id(main));
-        let backdrop_ok = win::decorate(main, settings.backdrop());
+        win::decorate(main, Backdrop::Mica);
         let _ = SetWindowPos(main, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         let stage = create(WINDOW_EX_STYLE(0), WS_CHILD | WS_CLIPCHILDREN | WINDOW_STYLE(4), w!("STATIC"), "", RECT { left: 0, top: 0, right: 10, bottom: 10 }, main).map_err(e)?;
         let blur = Glass::new().ok();
@@ -386,24 +393,24 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
             win::decorate(h, Backdrop::None);
             glass.push((h, R::default(), blur.as_ref().and_then(|b| b.pane(h).ok()), radius));
         }
-        let over = create(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, CLASS, "Controles de VibePlayer", a, main).map_err(e)?;
+        // La barra es la única ventana activable sin vídeo; con vídeo, WM_MOUSEACTIVATE le quita el foco.
+        let over = create(WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, CLASS, "Controles de VibePlayer", a, main).map_err(e)?;
         OVERLAY.set(id(over));
         win::decorate(over, Backdrop::None);
         DragAcceptFiles(over, true);
         DragAcceptFiles(main, true);
 
-        let (volume, on_top, full, max) = (settings.volume, settings.on_top, settings.app_fullscreen, settings.maximized);
+        let (volume, on_top, zoomed) = (settings.volume, settings.on_top, settings.maximized);
         let mut player = Player::new(settings);
         if !files.is_empty() { player.open(files) }
-        let app = App { gfx, player, main: Win { above: false, ..Win::new(main) }, over: Win::new(over), stage, glass, blur, backdrop_ok, list: None, config: None, popups: vec![], panel: true, open: Open::None, info: None, osd: None,
-            tip: None, tip_on: false, down: None, before: Default::default(), opts, placed: Default::default(), update: Status::Idle, restart: false, launched: std::time::Instant::now(), defaults: vec![], lengths: HashMap::new(), lift: 0 };
+        let app = App { gfx, player, main: Win { above: false, ..Win::new(main) }, over: Win::new(over), stage, glass, blur, list: None, config: None, popups: vec![], panel: true, open: Open::None, info: None, osd: None,
+            tip: None, tip_on: false, down: None, before: Default::default(), main_shown: false, shown_once: false, zoomed, opts, placed: Default::default(), update: Status::Idle, restart: false, launched: std::time::Instant::now(), defaults: vec![], lengths: HashMap::new(), lift: 0 };
         APP.with(|c| *c.borrow_mut() = Some(app));
         send(Ev::Layout);
-        let _ = ShowWindow(main, if opts.activate && max { SW_SHOWMAXIMIZED } else if opts.activate { SW_SHOW } else { SW_SHOWNOACTIVATE });
         let _ = ShowWindow(over, SW_SHOWNOACTIVATE);
         if on_top { with(|a| a.top(true)) }
-        if full { with(|a| a.fullscreen()) }
         send(Ev::Layout);
+        READY.set(true);
 
         // libmpv pesa unos 100 MB: se carga en otro hilo para que la ventana aparezca enseguida.
         let (target, wid) = (id(main), id(stage));
@@ -421,14 +428,14 @@ fn hand_over(files: &[String]) -> bool {
     let json = serde_json::to_vec(&full).unwrap_or_default();
     unsafe {
         for _ in 0..100 {
-            // Invisible significa que aún está arrancando o que ya se está cerrando: se espera.
-            if let Some(h) = FindWindowW(MAIN_CLASS, None).ok().filter(|h| IsWindowVisible(*h).as_bool()) {
+            // La ventana puede estar oculta (solo la barra): se le entregan igualmente los archivos.
+            if let Some(h) = FindWindowW(MAIN_CLASS, None).ok() {
                 let (mut pid, mut answer) = (0, 0);
                 GetWindowThreadProcessId(h, Some(&mut pid));
                 let _ = AllowSetForegroundWindow(pid);
                 let d = COPYDATASTRUCT { dwData: LAUNCH, cbData: json.len() as u32, lpData: json.as_ptr() as _ };
-                SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as _), SMTO_ABORTIFHUNG, 5000, Some(&mut answer));
-                return answer == 1;
+                let _ = SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as _), SMTO_ABORTIFHUNG, 5000, Some(&mut answer));
+                if answer == 1 { return true }
             }
             // Quien crea el aviso es el primero y sigue adelante; se conserva hasta que termina el proceso.
             let Ok(m) = CreateMutexW(None, false, IN_USE) else { return false };
@@ -474,8 +481,9 @@ impl App {
         let time = self.gfx.text_width("0:00:00", 12.5, false) + 14.0;
         let (pw, y, small) = (w - 2.0 * EDGE, h - BELOW, w < 940.0);
         let bx = if small { EDGE } else { w / 2.0 - 34.0 - 120.0 + 20.0 - 145.0 };
+        let osd_y = if self.player.loaded { EDGE } else { (y - 80.0).max(6.0) };
         Areas { panel: r(EDGE, y, pw, PANEL), seek: r(EDGE + 22.0 + time, y + 11.0, pw - 44.0 - 2.0 * time, 30.0), boosts: r(bx, (y - 12.0 - 248.0).max(6.0), 290.0, 248.0),
-            sound: r(w - EDGE - 220.0, y - 60.0, 220.0, 48.0), info: r(w - EDGE - info, EDGE, info, 168.0), osd: r(EDGE, EDGE, osd, 64.0), small }
+            sound: r(w - EDGE - 220.0, y - 60.0, 220.0, 48.0), info: r(w - EDGE - info, EDGE, info, 168.0), osd: r(EDGE, osd_y, osd, 64.0), small }
     }
 
     fn busy(&self) -> bool { !self.player.loaded || self.over.pressed.is_some_and(Act::slider) || self.open != Open::None || !self.popups.is_empty() }
@@ -512,7 +520,7 @@ impl App {
                 else if !files.is_empty() { self.player.open(files) }
                 unsafe {
                     if IsIconic(self.main.h).as_bool() { let _ = ShowWindow(self.main.h, SW_RESTORE); }
-                    if self.opts.activate { let _ = SetForegroundWindow(self.main.h); }
+                    if self.opts.activate { let _ = SetForegroundWindow(self.focus_window()); }
                 }
                 self.sync();
             }
@@ -561,11 +569,39 @@ impl App {
             // Sin video se oculta la superficie negra para que se vea Mica.
             if IsWindowVisible(self.stage).as_bool() != self.player.loaded { let _ = ShowWindow(self.stage, if self.player.loaded { SW_SHOWNA } else { SW_HIDE }); self.over.dirty = true; self.main.dirty = true }
         }
+        if self.player.loaded != self.main_shown { self.set_main(self.player.loaded) }
         if !self.player.loaded { self.panel = true; if self.info.take().is_some() { self.stop(T_INFO) } CURSOR.set(Some(IDC_ARROW)); }
         if let Some(l) = &mut self.list { if l.sel != self.player.index { l.sel = self.player.index; l.w.dirty = true } }
         if let Some(n) = self.player.notice.take() { self.osd = Some(n); self.after(T_OSD, 1200); self.over.dirty = true }
         self.over.dirty |= self.panel;
         self.find_lengths();
+    }
+
+    /// La ventana que debe tener el foco: la del vídeo si está abierta; si no, la barra.
+    fn focus_window(&self) -> HWND { if self.player.loaded { self.main.h } else { self.over.h } }
+
+    /// Muestra u oculta la ventana del vídeo sin cambiar su tamaño ni su posición.
+    fn set_main(&mut self, show: bool) {
+        if show == self.main_shown { return }
+        let h = self.main.h;
+        if show {
+            unsafe {
+                if self.zoomed { let _ = ShowWindow(h, SW_SHOWMAXIMIZED); }
+                else if self.opts.activate { let _ = ShowWindow(h, SW_SHOW); }
+                else { let _ = ShowWindow(h, SW_SHOWNOACTIVATE); }
+            }
+            self.main_shown = true;
+            let first = !self.shown_once;
+            self.shown_once = true;
+            self.layout();
+            if first && self.player.settings.app_fullscreen && !FULL.get() { self.fullscreen(); }
+            if self.opts.activate { unsafe { let _ = SetForegroundWindow(h); } }
+        } else {
+            unsafe { self.zoomed = IsZoomed(h).as_bool(); let _ = ShowWindow(h, SW_HIDE); }
+            self.main_shown = false;
+            self.over.dirty = true;
+            if self.opts.activate { unsafe { let _ = SetForegroundWindow(self.over.h); } }
+        }
     }
 
     fn after(&self, t: usize, ms: u32) { unsafe { SetTimer(self.main.h, t, ms, None); } }
@@ -668,7 +704,7 @@ impl App {
                 if BOOSTS[i].0.starts_with("HDR") && p.settings.auto_hdr && p.loaded && !p.hdr_output() { p.notice = Some(Notice::Text("Activa HDR en Windows para notarlo".into())) }
             }
             Act::Update => self.update_click(),
-            Act::Min => unsafe { let _ = ShowWindow(self.main.h, SW_MINIMIZE); }, Act::Max => self.maximize(), Act::Close => self.quit(),
+            Act::Min => if self.player.loaded { unsafe { let _ = ShowWindow(self.main.h, SW_MINIMIZE); } }, Act::Max => if self.player.loaded { self.maximize() }, Act::Close => self.quit(),
             Act::ListAdd => self.ask(Ask::Add), Act::ListClose => self.toggle_list(),
             Act::ListRow(i) => if let Some(l) = &mut self.list { l.sel = Some(i); l.w.dirty = true },
             Act::Tab(i) => if let Some(c) = &mut self.config { c.tab = i; c.w.dirty = true },
@@ -702,7 +738,7 @@ impl App {
     }
 
     fn ask(&mut self, what: Ask) {
-        let owner = match what { Ask::Folder => self.config.as_ref().map(|c| c.w.h), _ => None }.unwrap_or(self.main.h);
+        let owner = if what == Ask::Folder { self.config.as_ref().map_or(self.main.h, |c| c.w.h) } else { self.focus_window() };
         LATER.with(|l| l.borrow_mut().push((owner, what)));
     }
     fn toggle_info(&mut self) {
@@ -772,9 +808,10 @@ impl App {
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         if FULL.get() { p = self.before } else if unsafe { GetWindowPlacement(self.main.h, &mut p) }.is_err() { return }
         let (r, k) = (p.rcNormalPosition, self.main.scale);
+        let hidden = !FULL.get() && unsafe { !IsWindowVisible(self.main.h).as_bool() };
         let s = &mut self.player.settings;
         (s.window_width, s.window_height) = ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k);
-        s.maximized = p.showCmd == SW_SHOWMAXIMIZED.0 as u32 || (p.showCmd == SW_SHOWMINIMIZED.0 as u32 && p.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0);
+        s.maximized = if hidden { self.zoomed } else { p.showCmd == SW_SHOWMAXIMIZED.0 as u32 || (p.showCmd == SW_SHOWMINIMIZED.0 as u32 && p.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0) };
     }
     /// Estado de las actualizaciones y el botón que le corresponde.
     fn update_text(&self) -> (String, &'static str) {
@@ -786,6 +823,7 @@ impl App {
     }
 
     pub fn quit(&mut self) {
+        READY.set(false);
         self.close_popups(0);
         if self.config.is_some() { self.close_config(false) }
         self.keep_size();
@@ -813,11 +851,11 @@ impl App {
         match (ctrl, vk) {
             (true, VK_O) => self.ask(Ask::Open), (true, VK_S) => self.open_config(),
             (true, _) => return,
-            (_, VK_SPACE) => self.player.toggle(), (_, VK_S) => self.player.stop(), (_, VK_PRIOR) => self.player.previous(), (_, VK_NEXT) => self.player.next(),
+            (_, VK_SPACE) => if !self.player.loaded && self.player.items.is_empty() { self.ask(Ask::Open) } else { self.player.toggle() }, (_, VK_S) => self.player.stop(), (_, VK_PRIOR) => self.player.previous(), (_, VK_NEXT) => self.player.next(),
             (_, VK_LEFT) => self.player.seek(-step), (_, VK_RIGHT) => self.player.seek(step),
             (_, VK_UP) => self.step_volume(5.0), (_, VK_DOWN) => self.step_volume(-5.0),
-            (_, VK_OEM_PERIOD) => self.player.frame(), (_, VK_RETURN) | (_, VK_F) => self.fullscreen(),
-            (_, VK_ESCAPE) => if FULL.get() { self.fullscreen() },
+            (_, VK_OEM_PERIOD) => self.player.frame(), (_, VK_RETURN) | (_, VK_F) => if self.player.loaded { self.fullscreen() },
+            (_, VK_ESCAPE) => if FULL.get() && self.player.loaded { self.fullscreen() },
             (_, VK_I) => self.toggle_info(), (_, VK_R) => self.player.rotate(), (_, VK_M) => self.player.toggle_mute(), (_, VK_L) => self.toggle_list(),
             (_, VK_C) => self.player.capture(), (_, VK_V) => self.player.toggle_subs(), (_, VK_APPS) => self.menu(None),
             _ => return,
@@ -850,19 +888,19 @@ impl App {
                 if moved { self.show_panel(); self.hint(hit) }
                 if self.down.is_none() {
                     CURSOR.set(Some(match self.edge(x, y) { HTLEFT | HTRIGHT => IDC_SIZEWE, HTTOP | HTBOTTOM => IDC_SIZENS, HTBOTTOMLEFT | HTTOPRIGHT => IDC_SIZENESW, HTBOTTOMRIGHT | HTTOPLEFT => IDC_SIZENWSE, _ => IDC_ARROW }));
-                } else if let Some((dx, dy)) = self.down.filter(|_| !FULL.get()) {
+                } else if let Some((dx, dy)) = self.down.filter(|_| !FULL.get() && self.player.loaded) {
                     if (x - dx).abs() + (y - dy).abs() > 5.0 { self.down = None; self.native(HTCAPTION) }
                 }
             }
             Mouse::Down | Mouse::Double => {
                 if is_over {
-                    unsafe { if GetForegroundWindow() != self.main.h && self.opts.activate { let _ = SetForegroundWindow(self.main.h); } }
-                    let e = self.edge(x, y);
+                    unsafe { if GetForegroundWindow() != self.focus_window() && self.opts.activate { let _ = SetForegroundWindow(self.focus_window()); } }
+                    let e = if self.player.loaded { self.edge(x, y) } else { 0 };
                     if e != 0 { return self.native(e) }
                 }
                 if is_over && hit.is_some_and(|h| h.1.still()) {
                     // El panel hace de barra de título: se arrastra, y con doble clic se maximiza.
-                    if m == Mouse::Double { self.down = None; return self.maximize() }
+                    if m == Mouse::Double { self.down = None; if self.player.loaded { return self.maximize() } return }
                     self.down = Some((x, y));
                     unsafe { SetCapture(self.over.h); }
                 } else if let Some((a, act)) = hit {
@@ -873,7 +911,7 @@ impl App {
                     if act.slider() { self.slide(act, a, x, true) }
                 } else if is_over {
                     if self.open != Open::None { self.open = Open::None; self.over.dirty = true; return }
-                    if m == Mouse::Double { self.down = None; return self.fullscreen() }
+                    if m == Mouse::Double { self.down = None; if self.player.loaded { return self.fullscreen() } return }
                     self.down = Some((x, y));
                     unsafe { SetCapture(self.over.h); }
                 }
@@ -888,14 +926,14 @@ impl App {
             }
             Mouse::Right => if is_over {
                 // Con el foco en la ventana, el menú se cierra al pulsar en otra aplicación.
-                unsafe { if self.opts.activate { let _ = SetForegroundWindow(self.main.h); } }
+                unsafe { if self.opts.activate { let _ = SetForegroundWindow(self.focus_window()); } }
                 self.menu(Some((x, y)))
             },
         }
     }
 
     fn edge(&self, x: f32, y: f32) -> u32 {
-        if FULL.get() || unsafe { IsZoomed(self.main.h).as_bool() } { return 0 }
+        if !self.player.loaded || FULL.get() || unsafe { IsZoomed(self.main.h).as_bool() } { return 0 }
         const M: f32 = 6.0;
         let (w, h) = self.over.size();
         match (x < M, x > w - M, y < M, y > h - M) {
@@ -1048,7 +1086,7 @@ impl App {
         let (w, h) = ((880.0 * k) as i32, (596.0 * k) as i32);
         let y = ((r.top + r.bottom - h) / 2).min(work.bottom - h).max(work.top);
         let x = if self.opts.at.is_some() { (r.left + r.right - w) / 2 } else { ((r.left + r.right - w) / 2).min(work.right - w).max(work.left) };
-        let Ok(h) = create(WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, CLASS, "Configuración de VibePlayer", RECT { left: x, top: y, right: x + w, bottom: y + h }, self.main.h) else { return };
+        let Ok(h) = create(WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, CLASS, "Configuración de VibePlayer", RECT { left: x, top: y, right: x + w, bottom: y + h }, self.focus_window()) else { return };
         CONFIG.set(id(h));
         self.config = Some(Config { w: self.glazed(h, 28.0), tab: 0, old: self.player.settings.clone(), focus: None });
         self.refresh_defaults();
@@ -1062,18 +1100,14 @@ impl App {
         let (h, old) = (c.w.h, c.old);
         drop(c.w);
         if accept { self.player.settings.save() } else { self.edit(|s| *s = Settings { volume: s.volume, window_width: s.window_width, window_height: s.window_height, maximized: s.maximized, ..old }) }
-        unsafe { if self.opts.activate { let _ = SetForegroundWindow(self.main.h); } let _ = DestroyWindow(h); }
+        unsafe { if self.opts.activate { let _ = SetForegroundWindow(self.focus_window()); } let _ = DestroyWindow(h); }
     }
     /// Cambia los ajustes y los aplica al momento.
     pub fn edit(&mut self, f: impl FnOnce(&mut Settings)) {
-        let (top, backdrop, cover) = (self.player.settings.on_top, self.player.settings.backdrop(), self.player.settings.window_backdrop.clone());
+        let top = self.player.settings.on_top;
         f(&mut self.player.settings);
         let s = &self.player.settings;
         if s.on_top != top { self.top(s.on_top) }
-        if s.backdrop() != backdrop || s.window_backdrop != cover {
-            self.backdrop_ok = win::backdrop(self.main.h, s.backdrop());
-            self.main.dirty = true;
-        }
         self.gfx.set_font(&s.ui_font);
         self.player.apply();
         self.over.dirty = true;
@@ -1131,6 +1165,7 @@ impl App {
             let mouse = w.mouse;
             ok &= w.paint(&self.gfx, |g, ww, hh, h| self.draw_over(g, ww, hh, h, mouse));
             self.over = w;
+            OVER_HITS.with(|h| { let mut h = h.borrow_mut(); h.clear(); h.extend(self.over.hits.iter().map(|(r, _)| *r)); });
         }
         if let Some(mut l) = self.list.take_if(|l| l.w.dirty) { let (scroll, sel) = (l.scroll, l.sel); ok &= l.w.paint(&self.gfx, |g, w, h, o| self.draw_list(g, w, h, o, scroll, sel)); self.list = Some(l) }
         if let Some(mut c) = self.config.take_if(|c| c.w.dirty) {
@@ -1159,10 +1194,9 @@ impl App {
         self.after(T_TIP, 200);
     }
 
-    /// Fondo de la ventana sin video: el escritorio esmerilado o, si no hay material, el arte de reserva.
+    /// Fondo de la ventana sin video; el panel lo desenfoca.
     fn draw_idle(&self, g: &Gfx, w: f32, h: f32) {
-        // Sin texto ni icono centrales: con Acrílico/Mica se ve el escritorio; el arte queda para Oscuro y como reserva.
-        if !self.backdrop_ok || self.player.settings.window_backdrop == "Oscuro" { g.idle_art(r(0.0, 0.0, w, h)); }
+        g.idle_art(r(0.0, 0.0, w, h));
     }
 
     fn draw_over(&self, g: &Gfx, w: f32, h: f32, hover: Option<Act>, mouse: (f32, f32)) -> Vec<(R, Act)> {
@@ -1213,9 +1247,11 @@ impl App {
 
         // Botones de la ventana, volumen y repetir, de derecha a izquierda.
         let bw = if small { 30.0 } else { 34.0 };
-        let mut x = right + 8.0 - 3.0 * bw;
+        // Sin vídeo no hay ventana que minimizar o maximizar: en la barra solo queda cerrar.
         let big = FULL.get() || unsafe { IsZoomed(self.main.h).as_bool() };
-        for (i, (ch, act)) in [('\u{E921}', Act::Min), (if big { '\u{E923}' } else { '\u{E922}' }, Act::Max), ('\u{E8BB}', Act::Close)].into_iter().enumerate() { button(x + bw * i as f32, bw, act, ch, 10.0, false, INK); }
+        let controls: Vec<(char, Act)> = if p.loaded { vec![('\u{E921}', Act::Min), (if big { '\u{E923}' } else { '\u{E922}' }, Act::Max), ('\u{E8BB}', Act::Close)] } else { vec![('\u{E8BB}', Act::Close)] };
+        let mut x = right + 8.0 - controls.len() as f32 * bw;
+        for (i, (ch, act)) in controls.into_iter().enumerate() { button(x + bw * i as f32, bw, act, ch, 10.0, false, INK); }
         x -= 7.0;
         g.rect(r(x, y + 15.0, 1.0, 22.0), 0x33FFFFFF);
         x -= 6.0;
