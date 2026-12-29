@@ -1,4 +1,4 @@
-﻿# Instala VibePlayer, lo abre, lo cierra y lo desinstala. Con -Actualizar comprueba además que se
+# Instala VibePlayer, lo abre, lo cierra y lo desinstala. Con -Actualizar comprueba además que se
 # actualiza solo desde la última versión publicada. Pensado para GitHub Actions: modifica el equipo.
 param([Parameter(Mandatory)][string]$Instalador, [switch]$Actualizar)
 $ErrorActionPreference = "Stop"
@@ -7,17 +7,51 @@ $dir = "$env:LOCALAPPDATA\Programs\VibePlayer"
 $exe = "$dir\VibePlayer.exe"
 $desinstalar = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0B7C0E-6F0B-4C39-9C0B-5E1D2A7F4C11}_is1"
 
+# Sin vídeo la ventana principal está oculta y solo se ve la barra; se busca por clase y se cierra por mensaje.
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class VibeVentana {
+    public delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr wp, IntPtr lp);
+    public static IntPtr FindByClass(string cls) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, l) => { var c = new StringBuilder(128); GetClassName(h, c, 128); if (c.ToString() == cls) { found = h; return false; } return true; }, IntPtr.Zero);
+        return found;
+    }
+    public static bool BarraVisible() {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, l) => {
+            var t = new StringBuilder(128); GetWindowText(h, t, 128);
+            if (t.ToString() != "Controles de VibePlayer") return true;
+            var c = new StringBuilder(128); GetClassName(h, c, 128);
+            if (c.ToString() == "VibePlayer") { found = h; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found != IntPtr.Zero;
+    }
+    public static bool Cerrar() {
+        IntPtr h = FindByClass("VibePlayer.Principal");
+        return h != IntPtr.Zero && PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
+}
+'@
+
 function Comprobar($nombre, $valor) { if ($valor) { Write-Host "ok    $nombre" } else { throw "FALLA $nombre" } }
 function Esperar($segundos, [scriptblock]$c) { for ($i = 0; $i -lt $segundos * 2; $i++) { if (& $c) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
 function Abrir {
   $p = Start-Process $exe -PassThru
   $null = $p.Handle
-  Comprobar "se abre la ventana" (Esperar 40 { $p.Refresh(); $p.HasExited -or $p.MainWindowHandle -ne 0 })
+  Comprobar "se abre la barra" (Esperar 40 { $p.Refresh(); $p.HasExited -or [VibeVentana]::BarraVisible() })
   Comprobar "sigue abierta" (-not $p.HasExited)
   $p
 }
 function Cerrar($p) {
-  $null = $p.CloseMainWindow()
+  if (-not [VibeVentana]::Cerrar()) { $null = $p.CloseMainWindow() }
   Comprobar "se cierra bien" ($p.WaitForExit(20000) -and $p.ExitCode -eq 0)
 }
 
