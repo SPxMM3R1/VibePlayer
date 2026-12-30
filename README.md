@@ -6,6 +6,7 @@ Reproductor de video minimalista para Windows, hecho con Rust y [libmpv](https:/
 - Sin barra superior: el título y los botones de la ventana están en el panel de controles.
 - Paneles curvos de vidrio sobre el video (Windows 11; en Windows 10 son translúcidos, sin desenfoque).
 - Sin vídeo no hay ventana: solo flota la barra de controles, con el icono de VibePlayer en la barra de tareas. Al abrir un vídeo aparece la ventana en su tamaño y posición de siempre; al detenerlo, vuelve a quedar solo la barra.
+- Abre enlaces directos de vídeo o streaming (HTTPS, HLS, DASH, RTSP…) con Ctrl+U o desde el menú contextual, con historial de recientes. Las páginas web como YouTube no se reproducen.
 - Video HDR directo y, si quieres, videos normales llevados a HDR en monitores compatibles.
 - Decodificación por GPU, con selector: D3D11VA, NVDEC, Vulkan Video, D3D12VA, DXVA2 o procesador.
 - Subtítulos, capítulos, capturas y lista de reproducción.
@@ -25,7 +26,7 @@ VibePlayer consulta las versiones de este repositorio como máximo cada 12 horas
 
 ## Compilar
 
-GitHub Actions compila cada cambio en `main` y prueba el instalador en un Windows limpio; el resultado queda en la pestaña **Actions**. Para publicar una versión, cambia `version` en `Cargo.toml` y sube una etiqueta con el mismo número, por ejemplo `v0.0.5`: las copias instaladas la recibirán solas.
+GitHub Actions compila cada cambio en `main` y ejecuta las pruebas unitarias, las de integración (con ffmpeg) y las del instalador en un Windows limpio; el resultado queda en la pestaña **Actions**. Para publicar una versión, cambia `version` en `Cargo.toml` y sube una etiqueta con el mismo número, por ejemplo `v0.0.5`: las copias instaladas la recibirán solas.
 
 En tu equipo, con [Rust](https://rustup.rs), copia `libmpv-2.dll` en `recursos/native` (ver [LEEME](recursos/native/LEEME.md)) y ejecuta:
 
@@ -55,7 +56,11 @@ La versión 0.0.1, en C# y WPF, está en la etiqueta `v0.0.1`.
 | . | Avanzar un fotograma |
 | S, M, C, V, R | Detener, silenciar, capturar, subtítulos, rotar |
 | I, L | Información, lista |
-| Ctrl+O, Ctrl+S | Abrir, configuración |
+| Ctrl+O, Ctrl+U, Ctrl+S | Abrir, abrir URL, configuración |
+
+## Licencia
+
+VibePlayer se distribuye bajo la licencia MIT; ver [LICENSE](LICENSE).
 
 ## Componentes de terceros
 

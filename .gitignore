@@ -8,3 +8,6 @@ recursos/native/*.7z
 # Generadores del mockup
 player/*
 !player/project/
+
+# Propuestas visuales y capturas de diseño (no forman parte de la aplicación)
+propuesta-*/

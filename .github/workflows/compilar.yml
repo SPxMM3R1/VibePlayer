@@ -22,7 +22,7 @@ defaults:
 jobs:
   compilar:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -41,8 +41,20 @@ jobs:
           if ((Get-FileHash $f -Algorithm SHA256).Hash -ne $env:MPV_SHA256) { throw "La huella de libmpv no coincide" }
           7z e $f "-orecursos/native" libmpv-2.dll -y
           if ($LASTEXITCODE) { exit 1 }
+      - name: Instalar componentes de Rust
+        run: rustup component add clippy rustfmt
+      - name: Instalar ffmpeg si falta
+        run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
       - name: Pruebas unitarias
         run: cargo test --release --locked --lib
+      - name: Clippy
+        run: cargo clippy --release --locked --all-targets -- -D warnings
+      - name: Formato
+        run: cargo fmt --all -- --check
+      - name: Pruebas de integración
+        env:
+          VIBEPLAYER_PRUEBAS: "1"
+        run: cargo test --release --locked --test app
       - name: Compilar
         run: ./empaquetar.ps1
       - name: Crear el instalador
