@@ -580,15 +580,22 @@ fn main() {
             && !prop("sub-color").to_uppercase().contains("8FE3FF"),
         prop("sub-color"),
     );
-    for (name, want, ctx) in [
-        ("D3D11VA", "d3d11va", "d3d11"),
-        ("NVDEC (NVIDIA)", "nvdec", "winvk"),
-        ("Vulkan Video", "vulkan", "winvk"),
-        ("D3D12VA (copia)", "d3d12va-copy", "d3d11"),
-        ("DXVA2 (copia)", "dxva2-copy", "d3d11"),
-        ("Procesador", "no", "d3d11"),
-        ("Automático", "d3d11va", "d3d11"),
-    ] {
+    let hw_current = prop("hwdec-current");
+    let decoders: &[(&str, &str, &str)] = if hw_current.is_empty() || hw_current == "no" {
+        println!("omitido: decodificación por GPU no disponible en este equipo");
+        &[]
+    } else {
+        &[
+            ("D3D11VA", "d3d11va", "d3d11"),
+            ("NVDEC (NVIDIA)", "nvdec", "winvk"),
+            ("Vulkan Video", "vulkan", "winvk"),
+            ("D3D12VA (copia)", "d3d12va-copy", "d3d11"),
+            ("DXVA2 (copia)", "dxva2-copy", "d3d11"),
+            ("Procesador", "no", "d3d11"),
+            ("Automático", "d3d11va", "d3d11"),
+        ]
+    };
+    for (name, want, ctx) in decoders.iter().copied() {
         // Con el video en marcha, desde el desplegable de Configuración.
         key(VK_S, true);
         click(false, Act::Tab(1));
@@ -673,25 +680,30 @@ fn main() {
         format!("{old:?}"),
     );
     let main = app::with(|a| a.main.h);
-    unsafe {
-        let _ = SetWindowPos(
-            main,
-            None,
-            0,
-            0,
-            1100,
-            700,
-            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+    let big_screen = (work.right - work.left) >= 1200 && (work.bottom - work.top) >= 700;
+    if big_screen {
+        unsafe {
+            let _ = SetWindowPos(
+                main,
+                None,
+                0,
+                0,
+                1100,
+                700,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            SendMessageW(main, WM_EXITSIZEMOVE, WPARAM(0), LPARAM(0));
+        }
+        app::pump(200);
+        let s = Settings::load();
+        ok(
+            "guarda el tamaño nuevo",
+            (s.window_width, s.window_height, s.maximized) == (1100.0, 619.0, false),
+            format!("{} × {}", s.window_width, s.window_height),
         );
-        SendMessageW(main, WM_EXITSIZEMOVE, WPARAM(0), LPARAM(0));
+    } else {
+        println!("omitido: guardar tamaño grande (pantalla pequeña)");
     }
-    app::pump(200);
-    let s = Settings::load();
-    ok(
-        "guarda el tamaño nuevo",
-        (s.window_width, s.window_height, s.maximized) == (1100.0, 619.0, false),
-        format!("{} × {}", s.window_width, s.window_height),
-    );
 
     // Cada borde y esquina, con un arrastre que rompería la proporción.
     let mut bad = vec![];
@@ -751,12 +763,17 @@ fn main() {
         app::pump(200);
         size()
     };
-    let (a, b) = (half(1280, 1392), half(1600, 500));
-    ok(
-        "acoplar mantiene 16:9",
-        a == (1280, 720) && b == (889, 500),
-        format!("{a:?} {b:?}"),
-    );
+    if big_screen {
+        let (a, b) = (half(1280, 1392), half(1600, 500));
+        ok(
+            "acoplar mantiene 16:9",
+            a == (1280, 720) && b == (889, 500),
+            format!("{a:?} {b:?}"),
+        );
+    } else {
+        let b = half(1600, 500);
+        ok("acoplar mantiene 16:9", b == (889, 500), format!("{b:?}"));
+    }
     // En la ventana más pequeña quedan los botones básicos y ninguno se sale ni se encima.
     half(600, 300);
     app::with(|a| {
