@@ -215,10 +215,31 @@ mod tests {
     fn versions() {
         assert!(newer("0.0.10", "0.0.9") && newer("v1.0.0", "0.9.9"));
         assert!(
+            newer("0.0.11", "0.0.10") && newer("0.1.00", "0.0.99") && newer("1.0.00", "0.9.99")
+        );
+        assert!(
             !newer("0.0.4", "0.0.4")
                 && !newer("0.0.3", "0.0.4")
                 && !newer("libmpv", "0.0.1")
                 && !newer("1.0.0.1", "0.0.1")
+        );
+    }
+    #[test]
+    fn formato_version() {
+        let v = env!("CARGO_PKG_VERSION");
+        let p: Vec<&str> = v.split('.').collect();
+        assert_eq!(p.len(), 3, "la versión debe ser x.x.xx: {v}");
+        assert!(
+            p[0].len() == 1 && p[0].bytes().all(|b| b.is_ascii_digit()),
+            "el primer número debe tener un dígito: {v}"
+        );
+        assert!(
+            p[1].len() == 1 && p[1].bytes().all(|b| b.is_ascii_digit()),
+            "el segundo número debe tener un dígito: {v}"
+        );
+        assert!(
+            p[2].len() == 2 && p[2].bytes().all(|b| b.is_ascii_digit()),
+            "el tercer número debe tener dos dígitos: {v}"
         );
     }
     #[test]

@@ -29,8 +29,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Leer la versión
         run: |
-          $v = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(\d+\.\d+\.\d+)"').Groups[1].Value
-          if (-not $v) { throw "No encuentro la versión en Cargo.toml" }
+          $m = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(\d+\.\d+\.\d+)"')
+          if (-not $m.Success) { throw "No encuentro la versión en Cargo.toml" }
+          $v = $m.Groups[1].Value
+          if ($v -notmatch '^\d\.\d\.\d{2}$') { throw "La versión $v no es válida: el formato es x.x.xx (un dígito, un dígito y dos dígitos), sin más dígitos." }
           if ($env:GITHUB_REF -like "refs/tags/v*" -and $env:GITHUB_REF_NAME -ne "v$v") { throw "La etiqueta $env:GITHUB_REF_NAME no coincide con la versión $v" }
           "VERSION=$v" >> $env:GITHUB_ENV
       - name: Descargar y verificar libmpv

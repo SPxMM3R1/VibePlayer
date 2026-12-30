@@ -26,7 +26,7 @@ VibePlayer consulta las versiones de este repositorio como máximo cada 12 horas
 
 ## Compilar
 
-GitHub Actions compila cada cambio en `main` y ejecuta las pruebas unitarias, las de integración (con ffmpeg) y las del instalador en un Windows limpio; el resultado queda en la pestaña **Actions**. Para publicar una versión, cambia `version` en `Cargo.toml` y sube una etiqueta con el mismo número, por ejemplo `v0.0.5`: las copias instaladas la recibirán solas.
+GitHub Actions compila cada cambio en `main` y ejecuta las pruebas unitarias, las de integración (con ffmpeg) y las del instalador en un Windows limpio; el resultado queda en la pestaña **Actions**. Para publicar una versión, cambia `version` en `Cargo.toml` y sube una etiqueta con el mismo número, por ejemplo `v0.0.11`: las copias instaladas la recibirán solas. El número se escribe siempre como `x.x.xx` (un dígito, un dígito y dos dígitos), sin añadir más dígitos: tras `0.0.99` se pasa a `0.1.00`, y tras `0.9.99`, a `1.0.00`. El CI rechaza cualquier otro formato.
 
 En tu equipo, con [Rust](https://rustup.rs), copia `libmpv-2.dll` en `recursos/native` (ver [LEEME](recursos/native/LEEME.md)) y ejecuta:
 
