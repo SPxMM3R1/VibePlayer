@@ -750,6 +750,14 @@ pub fn pump(ms: u64) {
     }
 }
 
+/// Libera el estado de la aplicación antes de terminar (las pruebas no pasan por `run`).
+pub fn shutdown() {
+    APP.with(|a| {
+        let _ = a.borrow_mut().take();
+    });
+    READY.set(false);
+}
+
 pub fn clock(s: f64) -> String {
     let t = s.max(0.0) as u64;
     format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60)

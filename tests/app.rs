@@ -1134,5 +1134,6 @@ fn main() {
     app::with(|a| a.quit());
     ok("guarda al salir", data.join("settings.json").exists(), "");
     println!("fallos: {}", BAD.get());
+    app::shutdown();
     std::process::exit(BAD.get().min(1) as i32);
 }
