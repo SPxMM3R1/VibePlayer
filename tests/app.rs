@@ -245,11 +245,11 @@ fn main() {
                 "-f",
                 "lavfi",
                 "-i",
-                "testsrc2=s=640x360:r=30:d=30",
+                "testsrc2=s=640x360:r=30:d=45",
                 "-f",
                 "lavfi",
                 "-i",
-                "sine=d=30",
+                "sine=d=45",
                 "-c:v",
                 "libx264",
                 "-preset",
@@ -1487,6 +1487,59 @@ fn main() {
         prop("glsl-shaders"),
     );
 
+    // El vídeo de prueba puede haber terminado; se reinicia para comparar en reproducción activa.
+    let pequeno = data.join("Pequeno.mp4");
+    app::with(|a| a.player.open(vec![pequeno.to_string_lossy().into()]));
+    ok(
+        "vídeo reiniciado antes de comparar",
+        wait(5000, |a| {
+            a.player.loaded
+                && a.player.time > 0.1
+                && a.player
+                    .current()
+                    .is_some_and(|p| p.ends_with("Pequeno.mp4"))
+        }),
+        "",
+    );
+
+    // Con todas las mejoras activas, comparar divide la imagen sin tocar el motor principal.
+    app::with(|a| {
+        for (f, v) in [
+            (ExpField::Scale, 2),
+            (ExpField::Detail, 3),
+            (ExpField::Light, 2),
+            (ExpField::Motion, 3),
+            (ExpField::Hdr, 3),
+            (ExpField::Deband, 3),
+            (ExpField::Grain, 2),
+            (ExpField::Audio, 3),
+        ] {
+            a.act(Act::CalidadSet(f, v));
+        }
+    });
+    app::pump(300);
+    let activo = prop("glsl-shaders");
+    ok(
+        "todo activo antes de comparar",
+        activo.contains("fsr.glsl")
+            && activo.contains("cas_fuerte.glsl")
+            && activo.contains("luz_noche.glsl")
+            && prop("interpolation") == "yes"
+            && prop("deband") == "yes"
+            && prop("af").contains("alimiter")
+            && prop("inverse-tone-mapping") == "yes",
+        format!(
+            "shaders={activo} interp={} deband={} af={}",
+            prop("interpolation"),
+            prop("deband"),
+            prop("af")
+        ),
+    );
+    let subs_before = prop("sub-visibility");
+    let dialogo = app::with(|a| {
+        let h = a.calidad.as_ref().unwrap().w.h;
+        (h, unsafe { IsWindowVisible(h).as_bool() })
+    });
     let at = app::with(|a| {
         let q = a.calidad.as_ref().unwrap();
         let (rr, _) =
@@ -1502,40 +1555,113 @@ fn main() {
         )
     });
     app::with(|a| a.mouse(at.0, Mouse::Down, at.1, at.2));
-    app::pump(80);
     ok(
-        "comparar suspende mejoras",
-        is!(|a| a.player.exp_compare && a.player.exp_effective() == [0; 8])
-            && prop("glsl-shaders").is_empty()
-            && prop("af").is_empty()
-            && prop("deband") == "no"
-            && prop("inverse-tone-mapping") == "no"
-            && prop("interpolation") == "no",
+        "comparar abre la vista dividida",
+        wait(7000, |a| a.compare_ready())
+            && is!(|a| a.player.exp_compare && a.compare_hwnd().is_some())
+            && dialogo.1
+            && !unsafe { IsWindowVisible(dialogo.0).as_bool() },
+        format!("lista={}", app::with(|a| a.compare_ready())),
+    );
+    let raw = app::with(|a| a.compare_hwnd().unwrap());
+    let (client, origin, raw_rect) = app::with(|a| {
+        let (cw, ch) = win::client(a.main.h);
+        let mut o = POINT::default();
+        unsafe {
+            let _ = ClientToScreen(a.main.h, &mut o);
+        }
+        ((cw, ch), o, win::window_rect(raw))
+    });
+    let (rw, rh) = (
+        raw_rect.right - raw_rect.left,
+        raw_rect.bottom - raw_rect.top,
+    );
+    ok(
+        "el original ocupa la mitad izquierda",
+        raw_rect.left == origin.x
+            && raw_rect.top == origin.y
+            && (rw - client.0 / 2).abs() <= 1
+            && (rh - client.1).abs() <= 1
+            && unsafe { IsWindowVisible(raw).as_bool() },
         format!(
-            "shaders={:?} af={:?} deband={:?} inverse={:?} interp={:?}",
-            prop("glsl-shaders"),
-            prop("af"),
-            prop("deband"),
-            prop("inverse-tone-mapping"),
-            prop("interpolation")
+            "{raw_rect:?} cliente={client:?} origen=({}, {})",
+            origin.x, origin.y
         ),
     );
-    app::with(|a| a.mouse(at.0, Mouse::Up, at.1, at.2));
-    app::pump(80);
     let sh = prop("glsl-shaders");
     ok(
-        "soltar restaura mejoras",
-        is!(|a| !a.player.exp_compare)
-            && sh.contains("cas_normal.glsl")
-            && sh.contains("luz_suave.glsl")
-            && prop("af").contains("alimiter")
+        "comparar mantiene todas las mejoras encendidas",
+        is!(|a| a.player.exp_compare && a.player.exp_effective() == a.player.settings.exp_values())
+            && sh.contains("fsr.glsl")
+            && sh.contains("cas_fuerte.glsl")
+            && sh.contains("luz_noche.glsl")
+            && prop("interpolation") == "yes"
             && prop("deband") == "yes"
-            && prop("inverse-tone-mapping") == "yes",
+            && prop("af").contains("alimiter")
+            && prop("inverse-tone-mapping") == "yes"
+            && prop("sub-visibility") == "no",
         format!(
-            "shaders={sh} af={} deband={} inverse={}",
-            prop("af"),
+            "shaders={sh} interp={} deband={} af={} sub={:?}",
+            prop("interpolation"),
             prop("deband"),
-            prop("inverse-tone-mapping")
+            prop("af"),
+            prop("sub-visibility")
+        ),
+    );
+    ok(
+        "el motor original no aplica mejoras",
+        is!(|a| a
+            .compare_property("glsl-shaders")
+            .unwrap_or_default()
+            .is_empty()
+            && a.compare_property("deband").as_deref() == Some("no")
+            && a.compare_property("interpolation").as_deref() == Some("no"))
+            && app::with(|a| {
+                a.compare_property("video-crop")
+                    .unwrap_or_default()
+                    .starts_with("320x360")
+            }),
+        format!(
+            "{:?}",
+            app::with(|a| (
+                a.compare_property("glsl-shaders"),
+                a.compare_property("video-crop")
+            ))
+        ),
+    );
+    let t0 = time();
+    app::pump(600);
+    let t1 = time();
+    let rt = app::with(|a| a.compare_time());
+    ok(
+        "la comparación sigue reproduciéndose y sincronizada",
+        t1 > t0 + 0.25 && rt > 0.5 && (rt - t1).abs() < 0.6,
+        format!("principal={t1:.2} original={rt:.2}"),
+    );
+    app::with(|a| a.mouse(at.0, Mouse::Up, at.1, at.2));
+    app::pump(150);
+    let sh = prop("glsl-shaders");
+    ok(
+        "soltar restaura el diálogo sin apagar las mejoras",
+        is!(|a| !a.player.exp_compare
+            && a.compare_hwnd().is_none()
+            && a.calidad
+                .as_ref()
+                .is_some_and(|q| unsafe { IsWindowVisible(q.w.h).as_bool() }))
+            && !unsafe { IsWindow(raw).as_bool() }
+            && sh.contains("fsr.glsl")
+            && sh.contains("cas_fuerte.glsl")
+            && sh.contains("luz_noche.glsl")
+            && prop("interpolation") == "yes"
+            && prop("deband") == "yes"
+            && prop("af").contains("alimiter")
+            && prop("inverse-tone-mapping") == "yes"
+            && prop("sub-visibility") == subs_before,
+        format!(
+            "shaders={sh} interp={} deband={} sub={:?} antes={subs_before:?}",
+            prop("interpolation"),
+            prop("deband"),
+            prop("sub-visibility")
         ),
     );
 
@@ -1728,8 +1854,11 @@ fn main() {
             )
         });
         app::with(|a| a.mouse(at.0, Mouse::Down, at.1, at.2));
-        save(q, "n-exp-comparar");
+        wait(5000, |a| a.compare_ready());
+        app::pump(700);
+        save(main, "n-exp-comparar");
         app::with(|a| a.mouse(at.0, Mouse::Up, at.1, at.2));
+        app::pump(500);
         key(VK_ESCAPE, false);
         key(VK_APPS, false);
         app::pump(300);

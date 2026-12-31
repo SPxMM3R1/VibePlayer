@@ -5,8 +5,9 @@
 //!
 //! El código se reparte en submódulos: `events` (cola, mensajes, teclado, ratón y menús), `overlay`
 //! (barra de controles, OSD y dibujo), `playlist` (lista de reproducción), `settings_ui`
-//! (configuración), `url` (diálogo para abrir enlaces) y `calidad` (diálogo de calidad
-//! experimental). Este archivo conserva el estado y el ciclo de vida.
+//! (configuración), `url` (diálogo para abrir enlaces), `calidad` (diálogo de calidad
+//! experimental) y `compare` (comparación dividida con un segundo motor sin procesar). Este archivo
+//! conserva el estado y el ciclo de vida.
 use crate::{
     assoc,
     gfx::*,
@@ -36,6 +37,7 @@ use windows::Win32::UI::{
 };
 
 mod calidad;
+mod compare;
 mod events;
 mod overlay;
 mod playlist;
@@ -88,6 +90,7 @@ pub enum Mouse {
 pub enum Ev {
     Key(isize, u16),
     Mouse(isize, Mouse, i32, i32),
+    CaptureLost(isize),
     Wheel(isize, f32),
     Leave(isize),
     Timer(usize),
@@ -396,6 +399,7 @@ const T_INFO: usize = 3;
 const T_TIP: usize = 4;
 const T_PERF: usize = 5;
 const T_SCALE: usize = 6;
+const T_COMPARE: usize = 7;
 
 pub struct App {
     gfx: Gfx,
@@ -410,6 +414,7 @@ pub struct App {
     pub config: Option<Config>,
     pub url: Option<UrlDialog>,
     pub calidad: Option<CalidadDialog>,
+    compare: Option<compare::Compare>,
     pub popups: Vec<Popup>,
     pub panel: bool,
     open: Open,
@@ -674,6 +679,7 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
             config: None,
             url: None,
             calidad: None,
+            compare: None,
             popups: vec![],
             panel: true,
             open: Open::None,
@@ -1483,6 +1489,9 @@ impl App {
         }
         if self.calidad.is_some() {
             self.close_calidad()
+        }
+        if self.compare.is_some() {
+            self.discard_split_compare();
         }
         if self.config.is_some() {
             self.close_config(false)

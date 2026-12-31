@@ -83,6 +83,7 @@ impl App {
                 self.stop(t);
                 self.player.refresh_scaling();
             }
+            T_COMPARE => self.compare_tick(),
             _ => {}
         }
     }
@@ -195,6 +196,10 @@ impl App {
     ) -> Vec<(R, Act)> {
         let (p, a) = (&self.player, self.areas(w, h));
         let mut hits = vec![];
+        self.draw_split_overlay(g, w, h);
+        if p.settings.experimental && !p.exp_compare {
+            self.draw_perf_toast(g, w);
+        }
         if let Some(n) = &self.osd {
             piece(g, a.osd, 22.0);
             if let Notice::Text(t) = n {
@@ -595,47 +600,89 @@ impl App {
                 INK,
             );
         }
-        if p.settings.experimental {
-            let toast: Option<(String, char, u32, u32, u32)> = if p.exp_compare {
-                Some((
-                    "Comparando sin mejoras · suelta para volver".into(),
-                    '\u{E7B3}',
-                    ROSE,
-                    0x33F5386A,
-                    0x66FF7A9C,
-                ))
-            } else {
-                p.perf_reduction_field().map(|field| {
-                    (
-                        format!(
-                            "Protección de rendimiento: {} reducido temporalmente",
-                            field.noun()
-                        ),
-                        '\u{E7BA}',
-                        0xFFFFD166,
-                        0x33FFD166,
-                        0x66FFD166,
-                    )
-                })
-            };
-            if let Some((text, icon, tint, bg, border)) = toast {
-                let tw = (g.text_width(&text, 12.5, true) + 66.0).min(w - 40.0);
-                let b = r(((w - tw) / 2.0).max(20.0), 18.0, tw, 40.0);
-                g.pill(b, 20.0, 0xF21D1B24);
-                g.outline(b, 20.0, 1.0, border);
-                g.circle(b.x + 20.0, b.y + 20.0, 12.0, Paint::Fill, bg);
-                g.glyph(icon, r(b.x + 12.0, b.y, 16.0, 40.0), 13.0, tint);
-                g.text(
-                    &text,
-                    r(b.x + 38.0, b.y, tw - 46.0, 40.0),
-                    12.5,
-                    true,
-                    Align::Left,
-                    INK,
-                );
-            }
-        }
         hits
+    }
+
+    /// Aviso superior de protección de rendimiento, visible también con los controles ocultos.
+    fn draw_perf_toast(&self, g: &Gfx, w: f32) {
+        let Some(field) = self.player.perf_reduction_field() else {
+            return;
+        };
+        let text = format!(
+            "Protección de rendimiento: {} reducido temporalmente",
+            field.noun()
+        );
+        let (icon, tint, bg, border) = ('\u{E7BA}', 0xFFFFD166, 0x33FFD166, 0x66FFD166);
+        let tw = (g.text_width(&text, 12.5, true) + 66.0).min(w - 40.0);
+        let b = r(((w - tw) / 2.0).max(20.0), 18.0, tw, 40.0);
+        g.pill(b, 20.0, 0xF21D1B24);
+        g.outline(b, 20.0, 1.0, border);
+        g.circle(b.x + 20.0, b.y + 20.0, 12.0, Paint::Fill, bg);
+        g.glyph(icon, r(b.x + 12.0, b.y, 16.0, 40.0), 13.0, tint);
+        g.text(
+            &text,
+            r(b.x + 38.0, b.y, tw - 46.0, 40.0),
+            12.5,
+            true,
+            Align::Left,
+            INK,
+        );
+    }
+
+    /// Vista de comparación dividida: original a la izquierda y mejoras a la derecha.
+    fn draw_split_overlay(&self, g: &Gfx, w: f32, _h: f32) {
+        let p = &self.player;
+        if !p.exp_compare || !p.settings.experimental {
+            return;
+        }
+        let ready = self.compare.as_ref().filter(|c| c.ready);
+        let (hint, tint, bg, border) = if ready.is_some() {
+            ("Suelta para volver", ROSE, 0x33F5386A, 0x66FF7A9C)
+        } else {
+            ("Preparando comparación…", 0xFFD3CF, 0x1FFFFFFF, LINE)
+        };
+        let tw = (g.text_width(hint, 12.5, true) + 66.0).min(w - 40.0);
+        let b = r(((w - tw) / 2.0).max(20.0), 18.0, tw, 40.0);
+        g.pill(b, 20.0, 0xF21D1B24);
+        g.outline(b, 20.0, 1.0, border);
+        g.circle(b.x + 20.0, b.y + 20.0, 12.0, Paint::Fill, bg);
+        g.glyph('\u{E7B3}', r(b.x + 12.0, b.y, 16.0, 40.0), 13.0, tint);
+        g.text(
+            hint,
+            r(b.x + 38.0, b.y, tw - 46.0, 40.0),
+            12.5,
+            true,
+            Align::Left,
+            INK,
+        );
+        let Some(c) = ready else { return };
+        let v = c.plan.video;
+        g.pill(r(c.plan.divider - 2.0, v.y, 4.0, v.h), 2.0, 0x52000000);
+        g.pill(r(c.plan.divider - 1.0, v.y, 2.0, v.h), 1.0, 0xF2FFFFFF);
+        if v.w < 540.0 {
+            return;
+        }
+        let y = v.y + 16.0;
+        let lp = "ORIGINAL";
+        let lw = g.text_width(lp, 10.5, true) + 24.0;
+        let lb = r(v.x + 16.0, y, lw, 26.0);
+        g.pill(lb, 13.0, 0xD91D1B24);
+        g.outline(lb, 13.0, 1.0, 0x33FFFFFF);
+        g.text(lp, lb, 10.5, true, Align::Center, INK);
+        let rp = "CON MEJORAS";
+        let rw = g.text_width(rp, 10.5, true) + 34.0;
+        let rb = r(v.x + v.w - 16.0 - rw, y, rw, 26.0);
+        g.pill(rb, 13.0, 0xE61D1B24);
+        g.outline(rb, 13.0, 1.0, 0x66FF7A9C);
+        g.circle(rb.x + 13.0, rb.y + 13.0, 3.0, Paint::Fill, ROSE);
+        g.text(
+            rp,
+            r(rb.x + 21.0, rb.y, rw - 24.0, 26.0),
+            10.5,
+            true,
+            Align::Left,
+            0xFFFFE7ED,
+        );
     }
 
     pub(crate) fn draw_list(

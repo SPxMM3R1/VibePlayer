@@ -116,7 +116,7 @@ pub struct Player {
     pub notice: Option<Notice>,
     /// Se acaba de abrir un archivo.
     pub opened: bool,
-    /// En modo experimental: compara temporalmente sin mejoras.
+    /// En modo experimental: comparación dividida activa (original a la izquierda).
     pub exp_compare: bool,
     /// Nivel de reducción temporal aplicado por la protección de rendimiento.
     pub exp_perf_level: u8,
@@ -521,9 +521,6 @@ impl Player {
     /// Valores experimentales que se están aplicando ahora mismo.
     pub fn exp_effective(&self) -> [u8; 8] {
         let mut v = self.settings.exp_values();
-        if self.exp_compare {
-            return [0; 8];
-        }
         let mut left = self.exp_perf_level;
         for f in settings::EXP_PERF_ORDER {
             if left == 0 {
@@ -995,8 +992,10 @@ mod tests {
         assert_eq!(p.next_perf_reduction(), Some(ExpField::Scale));
         p.exp_perf_level = 2;
         assert_eq!(p.exp_effective()[ExpField::Scale.index()], 0);
+        let before = p.exp_effective();
         p.exp_compare = true;
-        assert_eq!(p.exp_effective(), [0; 8]);
+        assert_eq!(p.exp_effective(), before);
+        assert_eq!(p.exp_effective(), [0, 1, 1, 1, 1, 1, 1, 1]);
         assert_eq!(p.perf_reduction_field(), Some(ExpField::Scale));
     }
 }

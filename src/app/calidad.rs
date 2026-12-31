@@ -72,7 +72,9 @@ impl App {
             return;
         };
         CALIDAD.set(id(hwnd));
-        self.player.exp_compare = false;
+        if self.player.exp_compare || self.compare.is_some() {
+            self.discard_split_compare();
+        }
         self.calidad = Some(CalidadDialog {
             w: self.glazed(hwnd, 30.0),
         });
@@ -94,12 +96,11 @@ impl App {
     }
 
     pub(crate) fn close_calidad(&mut self) {
+        if self.player.exp_compare || self.compare.is_some() {
+            self.discard_split_compare();
+        }
         let Some(q) = self.calidad.take() else { return };
         CALIDAD.set(0);
-        if self.player.exp_compare {
-            self.player.exp_compare = false;
-            self.player.apply();
-        }
         unsafe {
             let _ = ReleaseCapture();
         }
@@ -113,27 +114,6 @@ impl App {
         }
         self.over.dirty = true;
         self.sync();
-    }
-
-    /// Activa o desactiva la comparación temporal sin mejoras.
-    pub(crate) fn cal_compare(&mut self, on: bool) {
-        if self.calidad.is_none() && on {
-            return;
-        }
-        if self.player.exp_compare == on {
-            return;
-        }
-        self.player.exp_compare = on;
-        self.player.apply();
-        if !on {
-            unsafe {
-                let _ = ReleaseCapture();
-            }
-        }
-        if let Some(q) = &mut self.calidad {
-            q.w.dirty = true;
-        }
-        self.over.dirty = true;
     }
 
     pub(crate) fn cal_set_profile(&mut self, i: usize) {
@@ -150,7 +130,9 @@ impl App {
     }
 
     fn cal_finish_change(&mut self) {
-        self.player.exp_compare = false;
+        if self.player.exp_compare || self.compare.is_some() {
+            self.stop_split_compare();
+        }
         self.player.exp_perf_level = 0;
         self.perf_last = None;
         self.perf_good = 0;
@@ -393,7 +375,7 @@ pub(crate) fn draw_calidad(
     g.outline(whole, 30.0, 1.0, LINE);
     let saved = view.settings.exp_values();
     let values = if view.compare { saved } else { view.effective };
-    let reduced_flags: [bool; 8] = std::array::from_fn(|i| !view.compare && values[i] < saved[i]);
+    let reduced_flags: [bool; 8] = std::array::from_fn(|i| values[i] < saved[i]);
 
     // Cabecera
     let badge = r(32.0, 26.0, 44.0, 44.0);
@@ -409,7 +391,7 @@ pub(crate) fn draw_calidad(
         INK,
     );
     let subtitle = if view.compare {
-        "Perfil {} · comparando sin mejoras".replace(
+        "Perfil {} · comparación dividida (original | mejoras)".replace(
             "{}",
             view.profile.map_or("Personalizado", |i| EXP_PROFILES[i]),
         )
@@ -760,7 +742,7 @@ pub(crate) fn draw_calidad(
     let (clabel, cc) = if view.compare {
         ("Suelta para volver", 0xFFE7A8B8)
     } else {
-        ("Mantén pulsado para comparar", INK)
+        ("Mantén pulsado para comparar en mitades", INK)
     };
     let ctw = g.text_width(clabel, 12.5, true);
     let compare = r(32.0, foot_y, 18.0 * 2.0 + 15.0 + 9.0 + ctw, 42.0);

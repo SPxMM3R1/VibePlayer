@@ -231,7 +231,7 @@ pub(super) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: 
             return LRESULT(0);
         }
         WM_CAPTURECHANGED if calidad => {
-            send(Ev::Mouse(me, Mouse::Up, 0, 0));
+            send(Ev::CaptureLost(me));
             return LRESULT(0);
         }
         WM_NCMOUSEMOVE | WM_MOUSELEAVE => {
@@ -354,7 +354,9 @@ impl App {
             }
             Ev::Mpv(m) => {
                 if let Some(q) = &mut self.calidad {
-                    q.w.dirty = true;
+                    if !self.player.exp_compare {
+                        q.w.dirty = true;
+                    }
                 }
                 if self.player.on(m) {
                     if self.panel || self.osd.is_some() {
@@ -363,6 +365,9 @@ impl App {
                     self.sync()
                 }
                 if std::mem::take(&mut self.player.opened) {
+                    if self.player.exp_compare || self.compare.is_some() {
+                        self.stop_split_compare();
+                    }
                     if self.player.exp_perf_level != 0 {
                         self.player.exp_perf_level = 0;
                         self.player.apply();
@@ -425,8 +430,15 @@ impl App {
                 }
             }
             Ev::Inactive => {
-                self.close_popups(0);
-                self.cal_compare(false);
+                if !(self.player.exp_compare && self.compare.is_some()) {
+                    self.close_popups(0);
+                    self.cal_compare(false);
+                }
+            }
+            Ev::CaptureLost(h) => {
+                if !(self.player.exp_compare && self.compare.is_some()) {
+                    self.mouse(h, Mouse::Up, 0, 0);
+                }
             }
             // Se guarda al soltar el borde, sin esperar al cierre. Con la configuración abierta aún hay cambios sin aceptar.
             Ev::Sized => {
@@ -535,6 +547,12 @@ impl App {
 
     pub fn shortcut(&mut self, from: isize, k: u16, ctrl: bool) {
         let vk = VIRTUAL_KEY(k);
+        if self.player.exp_compare && self.compare.is_some() {
+            if vk == VK_ESCAPE {
+                self.cal_compare(false);
+            }
+            return;
+        }
         if self.calidad.is_some() {
             if self.calidad.as_ref().is_some_and(|q| id(q.w.h) == from)
                 && matches!(vk, VK_ESCAPE | VK_RETURN)
@@ -602,6 +620,15 @@ impl App {
     }
 
     pub fn mouse(&mut self, h: isize, m: Mouse, px: i32, py: i32) {
+        if self.player.exp_compare && self.compare.is_some() {
+            if m != Mouse::Move {
+                if let Some(q) = &mut self.calidad {
+                    q.w.pressed = None;
+                }
+                self.cal_compare(false);
+            }
+            return;
+        }
         if let Some(q) = self.calidad.as_ref() {
             if id(q.w.h) == h {
                 return self.calidad_mouse(m, px, py);
