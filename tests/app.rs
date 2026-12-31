@@ -1171,6 +1171,9 @@ fn main() {
             s.smooth = true;
             s.auto_hdr = true;
             s.audio_boost = true;
+            // La protección automática se prueba aparte: en equipos lentos reduce el perfil mientras
+            // se compilan los shaders y estas comprobaciones necesitan valores exactos.
+            s.exp_perf_guard = false;
         })
     });
     key(VK_S, true);
@@ -1585,6 +1588,13 @@ fn main() {
             prop("interpolation"),
             prop("inverse-tone-mapping")
         ),
+    );
+
+    app::with(|a| a.edit(|s| s.exp_perf_guard = true));
+    ok(
+        "protección automática reactivada",
+        is!(|a| a.player.settings.exp_perf_guard),
+        "",
     );
 
     key(VK_S, true);
