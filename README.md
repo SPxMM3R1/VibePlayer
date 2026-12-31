@@ -8,6 +8,7 @@ Reproductor de video minimalista para Windows, hecho con Rust y [libmpv](https:/
 - Sin vídeo no hay ventana: solo flota la barra de controles, con el icono de VibePlayer en la barra de tareas. Al abrir un vídeo aparece la ventana en su tamaño y posición de siempre; al detenerlo, vuelve a quedar solo la barra.
 - Abre enlaces directos de vídeo o streaming (HTTPS, HLS, DASH, RTSP…) con Ctrl+U o desde el menú contextual, con historial de recientes. Las páginas web como YouTube no se reproducen.
 - Video HDR directo y, si quieres, videos normales llevados a HDR en monitores compatibles.
+- Modo experimental de calidad, opcional, con perfiles, FSR, CAS, luz, movimiento, deband, grano y perfiles de audio. Apagado por defecto: las mejoras clásicas no cambian.
 - Decodificación por GPU, con selector: D3D11VA, NVDEC, Vulkan Video, D3D12VA, DXVA2 o procesador.
 - Subtítulos, capítulos, capturas y lista de reproducción.
 
@@ -24,6 +25,20 @@ Para abrir tus videos siempre con VibePlayer, elige los formatos en Configuraci�
 
 VibePlayer consulta las versiones de este repositorio como máximo cada 12 horas. Si hay una nueva, la descarga, comprueba su huella SHA-256 y la instala al cerrar la aplicación, sin interrumpir el video. También puedes instalarla al momento desde el botón que aparece sobre los controles. Se desactiva en Configuración → General. La consulta no envía datos personales ni de tus archivos.
 
+## Calidad experimental
+
+En **Configuración → Experimental** se puede activar un modo con otro motor de imagen y sonido. Está apagado por defecto: mientras el interruptor esté apagado, las cinco mejoras clásicas, su panel, el menú y los ajustes guardados funcionan exactamente igual que antes.
+
+Al activarlo, el panel de Mejoras y el submenú Mejoras pasan a ser **Calidad experimental**:
+
+- Perfiles **Natural, Cine, Deporte, Anime, Noche** y **Personalizado**.
+- **Escalado** (auto o FSR 1.0, solo cuando el video se amplía), **Detalle** con CAS en tres niveles, **Luz** (suave o noche), **Movimiento** (automático solo si los fps no encajan con el monitor, suave o intenso), **HDR** automático con niveles, **Deband** y **Grano**.
+- **Audio** con perfiles Igualar volumen, Voces y Noche, siempre con limitador de picos; el audio directo (bitstream) no se procesa y se indica.
+- **Mantén pulsado para comparar** suspende temporalmente las mejoras.
+- **Protección de rendimiento**: si aparecen fotogramas perdidos, reduce temporalmente la mejora más costosa y avisa.
+
+Los ajustes experimentales se guardan aparte de los clásicos. Al apagar el interruptor vuelven exactamente los ajustes clásicos; al encenderlo por primera vez, las mejoras clásicas activas se trasladan a sus equivalentes nuevos. En modo experimental, el HDR se controla desde el panel de calidad en lugar de la casilla de Configuración → Vídeo.
+
 ## Compilar
 
 GitHub Actions compila cada cambio en `main` y ejecuta las pruebas unitarias, las de integración (con ffmpeg) y las del instalador en un Windows limpio; el resultado queda en la pestaña **Actions**. Para publicar una versión, cambia `version` en `Cargo.toml` y sube una etiqueta con el mismo número, por ejemplo `v0.0.11`: las copias instaladas la recibirán solas. El número se escribe siempre como `x.x.xx` (un dígito, un dígito y dos dígitos), sin añadir más dígitos: tras `0.0.99` se pasa a `0.1.00`, y tras `0.9.99`, a `1.0.00`. El CI rechaza cualquier otro formato.
@@ -36,7 +51,7 @@ En tu equipo, con [Rust](https://rustup.rs), copia `libmpv-2.dll` en `recursos/n
 
 El programa queda en `publicado`, y `instalador.iss` crea el instalador con Inno Setup 6. Con las herramientas GNU de Rust el `.exe` no lleva icono; con las de Microsoft, sí.
 
-La prueba completa usa videos generados con ffmpeg y abre la ventana fuera de la pantalla:
+La prueba completa usa videos generados con ffmpeg y abre la ventana fuera de la pantalla, sin tomar el foco ni aparecer en la barra de tareas, y sin usar la salida de audio real:
 
 ```powershell
 $env:VIBEPLAYER_PRUEBAS = "1"; cargo test
@@ -65,4 +80,5 @@ VibePlayer se distribuye bajo la licencia MIT; ver [LICENSE](LICENSE).
 ## Componentes de terceros
 
 - libmpv y FFmpeg, bajo LGPL. Se enlazan como DLL reemplazable; detalles y código fuente en [recursos/native](recursos/native/LEEME.md).
+- Shaders FSR 1.0 (EASU + RCAS) y CAS, derivados de AMD FidelityFX (MIT) y adaptados a mpv; créditos y licencia en [recursos/shaders/LICENCIAS.txt](recursos/shaders/LICENCIAS.txt).
 - Google Sans, Inter, Geist, Manrope, Figtree y DM Sans, bajo SIL Open Font License. Licencias en [recursos/fonts](recursos/fonts). Son versiones estáticas (Regular y SemiBold) generadas a partir de las variables de Google Fonts.

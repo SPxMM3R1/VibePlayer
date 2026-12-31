@@ -78,7 +78,78 @@ impl App {
                 self.tip_on = self.tip.is_some();
                 self.over.dirty = true
             }
+            T_PERF => self.perf_tick(),
+            T_SCALE => {
+                self.stop(t);
+                self.player.refresh_scaling();
+            }
             _ => {}
+        }
+    }
+
+    /// Vigila los fotogramas perdidos y reduce temporalmente la mejora más costosa.
+    fn perf_tick(&mut self) {
+        if !self.perf_timer {
+            return;
+        }
+        let active = self.player.settings.experimental
+            && self.player.settings.exp_perf_guard
+            && self.player.loaded;
+        if !active {
+            self.perf_timer = false;
+            self.stop(T_PERF);
+            return;
+        }
+        self.after(T_PERF, 2000);
+        if self.player.paused || self.player.ended || self.player.exp_compare {
+            self.perf_last = None;
+            self.perf_good = 0;
+            return;
+        }
+        let drops = match &self.player.mpv {
+            Some(m) => m.number("frame-drop-count") + m.number("decoder-frame-drop-count"),
+            None => return,
+        };
+        let Some(prev) = self.perf_last.replace(drops) else {
+            return;
+        };
+        let delta = drops - prev;
+        let mut changed = false;
+        if delta >= 4.0 {
+            if let Some(field) = self.player.next_perf_reduction() {
+                self.player.exp_perf_level += 1;
+                self.perf_good = 0;
+                self.player.apply();
+                self.player.notice = Some(Notice::Text(format!(
+                    "Protección de rendimiento: {} reducido temporalmente",
+                    field.noun()
+                )));
+                if let Some(q) = &mut self.calidad {
+                    q.w.dirty = true;
+                }
+                changed = true;
+            }
+        } else if delta <= 0.0 {
+            if self.player.exp_perf_level > 0 {
+                self.perf_good += 1;
+                if self.perf_good >= 8 {
+                    self.player.exp_perf_level = 0;
+                    self.perf_good = 0;
+                    self.player.apply();
+                    self.player.notice =
+                        Some(Notice::Text("Mejoras de calidad restauradas".into()));
+                    if let Some(q) = &mut self.calidad {
+                        q.w.dirty = true;
+                    }
+                    changed = true;
+                }
+            }
+        } else {
+            self.perf_good = 0;
+        }
+        if changed {
+            self.over.dirty = true;
+            self.sync();
         }
     }
 
@@ -268,7 +339,7 @@ impl App {
                 Act::Boosts,
                 '\u{E9E9}',
                 17.0,
-                self.open == Open::Boosts,
+                (self.open == Open::Boosts) || (self.calidad.is_some() && p.settings.experimental),
                 INK,
             );
             button(x, 40.0, Act::Stop, '\u{E71A}', 17.0, false, INK);
@@ -440,7 +511,7 @@ impl App {
             g.text(&news, b, 12.5, true, Align::Center, 0xFFFFFFFF);
             hits.push((b, Act::Update));
         }
-        if self.open == Open::Boosts {
+        if self.open == Open::Boosts && !p.settings.experimental {
             let b = a.boosts;
             piece(g, b, 22.0);
             hits.push((b, Act::Nothing));
@@ -489,7 +560,15 @@ impl App {
         } else {
             self.tip
                 .filter(|_| self.tip_on)
-                .map_or("", |t| if t.0 == Act::Name { name } else { tip(t.0) })
+                .map_or("", |t| {
+                    if t.0 == Act::Name {
+                        name
+                    } else if t.0 == Act::Boosts && p.settings.experimental {
+                        "Calidad experimental"
+                    } else {
+                        tip(t.0)
+                    }
+                })
                 .into()
         };
         if !label.is_empty() {
@@ -515,6 +594,46 @@ impl App {
                 Align::Center,
                 INK,
             );
+        }
+        if p.settings.experimental {
+            let toast: Option<(String, char, u32, u32, u32)> = if p.exp_compare {
+                Some((
+                    "Comparando sin mejoras · suelta para volver".into(),
+                    '\u{E7B3}',
+                    ROSE,
+                    0x33F5386A,
+                    0x66FF7A9C,
+                ))
+            } else {
+                p.perf_reduction_field().map(|field| {
+                    (
+                        format!(
+                            "Protección de rendimiento: {} reducido temporalmente",
+                            field.noun()
+                        ),
+                        '\u{E7BA}',
+                        0xFFFFD166,
+                        0x33FFD166,
+                        0x66FFD166,
+                    )
+                })
+            };
+            if let Some((text, icon, tint, bg, border)) = toast {
+                let tw = (g.text_width(&text, 12.5, true) + 66.0).min(w - 40.0);
+                let b = r(((w - tw) / 2.0).max(20.0), 18.0, tw, 40.0);
+                g.pill(b, 20.0, 0xF21D1B24);
+                g.outline(b, 20.0, 1.0, border);
+                g.circle(b.x + 20.0, b.y + 20.0, 12.0, Paint::Fill, bg);
+                g.glyph(icon, r(b.x + 12.0, b.y, 16.0, 40.0), 13.0, tint);
+                g.text(
+                    &text,
+                    r(b.x + 38.0, b.y, tw - 46.0, 40.0),
+                    12.5,
+                    true,
+                    Align::Left,
+                    INK,
+                );
+            }
         }
         hits
     }

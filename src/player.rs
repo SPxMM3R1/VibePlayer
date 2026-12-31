@@ -1,7 +1,7 @@
 //! Estado y órdenes de reproducción.
 use crate::{
     mpv::{Mpv, Msg},
-    settings::{self, Settings},
+    settings::{self, ExpField, Settings},
     win,
 };
 use std::path::{Path, PathBuf};
@@ -39,6 +39,34 @@ pub const DECODERS: [(&str, &str, &str); 7] = [
     ("DXVA2 (copia)", "dxva2-copy,auto-safe", "d3d11"),
     ("Procesador", "no", "d3d11"),
 ];
+
+const AF_LEGACY: &str = "lavfi=[dynaudnorm=f=250:g=15:m=6]";
+const AF_IGUALAR: &str = "lavfi=[dynaudnorm=f=250:g=15:m=6,alimiter=limit=0.95]";
+const AF_VOCES: &str = "lavfi=[highpass=f=80,equalizer=f=2600:t=q:w=1.1:g=2.5,acompressor=threshold=0.125:ratio=3:attack=20:release=250:makeup=1.5,alimiter=limit=0.95]";
+const AF_NOCHE: &str = "lavfi=[highpass=f=50,acompressor=threshold=0.08:ratio=4:attack=20:release=350:makeup=1.4,alimiter=limit=0.90]";
+
+fn shader_path(name: &str) -> String {
+    win::base()
+        .join("shaders")
+        .join(name)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// ¿La frecuencia del video y la del monitor no encajan en una cadencia entera?
+pub(crate) fn motion_mismatch(video_fps: f64, display_fps: f64) -> bool {
+    if video_fps <= 0.0 || display_fps <= 0.0 {
+        return false;
+    }
+    let ratio = display_fps / video_fps;
+    let nearest = ratio.round().max(1.0);
+    (ratio - nearest).abs() > 0.03 * nearest
+}
+
+/// ¿La salida amplía el video? Solo entonces tiene sentido activar un escalador de ampliación.
+fn enlarges(video_w: f64, video_h: f64, out_w: f64, out_h: f64) -> bool {
+    video_w > 0.0 && video_h > 0.0 && out_w > video_w && out_h > video_h
+}
 
 fn has(p: &str, list: &[&str]) -> bool {
     Path::new(p)
@@ -88,6 +116,12 @@ pub struct Player {
     pub notice: Option<Notice>,
     /// Se acaba de abrir un archivo.
     pub opened: bool,
+    /// En modo experimental: compara temporalmente sin mejoras.
+    pub exp_compare: bool,
+    /// Nivel de reducción temporal aplicado por la protección de rendimiento.
+    pub exp_perf_level: u8,
+    /// Ya se comprobó si el movimiento automático hace falta para este video.
+    motion_checked: bool,
 }
 
 /// Carga y arranca libmpv. Se ejecuta en otro hilo para que la ventana aparezca enseguida.
@@ -130,6 +164,10 @@ pub fn start_engine(
     ] {
         m.option(k, v);
     }
+    // Las pruebas no usan la salida de audio real: así no suenan ni ocupan el dispositivo.
+    if std::env::var_os("VIBEPLAYER_PRUEBAS").is_some() {
+        m.option("ao", "null");
+    }
     m.start(&OBSERVED, on)?;
     Ok(m)
 }
@@ -153,6 +191,9 @@ impl Player {
             gamma: String::new(),
             notice: None,
             opened: false,
+            exp_compare: false,
+            exp_perf_level: 0,
+            motion_checked: false,
         }
     }
 
@@ -191,6 +232,9 @@ impl Player {
                 self.loaded = true;
                 self.ended = false;
                 self.opened = true;
+                self.motion_checked = false;
+                self.apply_motion();
+                self.refresh_scaling();
                 self.flag("pause", false);
             }
             Msg::Failed(_) => {
@@ -213,6 +257,11 @@ impl Player {
                     "time-pos" => {
                         let old = self.time;
                         self.time = n();
+                        if self.settings.experimental && !self.motion_checked && self.time > 0.0 {
+                            self.motion_checked = true;
+                            self.apply_motion();
+                            self.refresh_scaling();
+                        }
                         return (old * 4.0).floor() != (self.time * 4.0).floor();
                     }
                     "duration" => self.duration = n(),
@@ -323,6 +372,17 @@ impl Player {
         );
         self.set("sub-auto", if s.sub_auto { "fuzzy" } else { "no" });
         self.set("sub-delay", &(s.sub_delay as f64 / 1000.0).to_string());
+        if s.experimental {
+            self.apply_experimental();
+        } else {
+            self.apply_legacy_effects();
+        }
+        self.apply_hdr();
+    }
+
+    /// Mejoras clásicas: se conservan exactamente como antes del modo experimental.
+    fn apply_legacy_effects(&self) {
+        let s = &self.settings;
         self.set(
             "video-sync",
             if s.smooth {
@@ -333,23 +393,239 @@ impl Player {
         );
         self.set("tscale", "oversample");
         self.flag("interpolation", s.smooth);
-        let shader = win::base()
-            .join("shaders")
-            .join("detalle.glsl")
-            .to_string_lossy()
-            .replace('\\', "/");
+        let shader = shader_path("detalle.glsl");
         self.set("glsl-shaders", if s.detail { &shader } else { "" });
         self.set("gamma", if s.light { "8" } else { "0" });
         self.set("contrast", if s.light { "4" } else { "0" });
         self.set(
             "af",
             if s.audio_boost && !s.bitstream {
-                "lavfi=[dynaudnorm=f=250:g=15:m=6]"
+                AF_LEGACY
             } else {
                 ""
             },
         );
-        self.apply_hdr();
+        self.flag("deband", true);
+        self.set("deband-iterations", "1");
+        self.set("deband-threshold", "48");
+        self.set("deband-range", "16");
+        self.set("deband-grain", "32");
+        self.set("scale", "lanczos");
+        self.set("scale-antiring", "0.0");
+    }
+
+    /// Motor experimental: aplica los valores efectivos (perfil, comparación y protección de rendimiento).
+    fn apply_experimental(&self) {
+        let v = self.exp_effective();
+        let (scale, detail, light) = (
+            v[ExpField::Scale.index()],
+            v[ExpField::Detail.index()],
+            v[ExpField::Light.index()],
+        );
+        self.apply_experimental_scale(scale);
+        let mut shaders: Vec<String> = Vec::new();
+        if scale == 2 {
+            shaders.push(shader_path("fsr.glsl"));
+        }
+        if detail > 0 {
+            shaders.push(shader_path(match detail {
+                1 => "cas_suave.glsl",
+                2 => "cas_normal.glsl",
+                _ => "cas_fuerte.glsl",
+            }));
+        }
+        if light > 0 {
+            shaders.push(shader_path(if light == 1 {
+                "luz_suave.glsl"
+            } else {
+                "luz_noche.glsl"
+            }));
+        }
+        // glsl-shaders es una lista de rutas: en Windows se separan con «;».
+        self.set("glsl-shaders", &shaders.join(";"));
+        self.set("gamma", "0");
+        self.set("contrast", "0");
+        self.apply_motion_effective(v[ExpField::Motion.index()]);
+        match v[ExpField::Deband.index()] {
+            0 => self.flag("deband", false),
+            level => {
+                self.flag("deband", true);
+                let (iterations, threshold, range) = match level {
+                    1 => ("1", "48", "16"),
+                    2 => ("1", "24", "12"),
+                    _ => ("2", "64", "20"),
+                };
+                self.set("deband-iterations", iterations);
+                self.set("deband-threshold", threshold);
+                self.set("deband-range", range);
+            }
+        }
+        self.set(
+            "deband-grain",
+            match v[ExpField::Grain.index()] {
+                0 => "0",
+                1 => "16",
+                _ => "48",
+            },
+        );
+        let audio = if self.settings.bitstream {
+            0
+        } else {
+            v[ExpField::Audio.index()]
+        };
+        self.set(
+            "af",
+            match audio {
+                1 => AF_IGUALAR,
+                2 => AF_VOCES,
+                3 => AF_NOCHE,
+                _ => "",
+            },
+        );
+    }
+
+    /// Auto y FSR solo escalan cuando el video se amplía; al reducir se usa el escalado normal.
+    fn apply_experimental_scale(&self, scale: u8) {
+        let (scaler, antiring) = if scale == 1 && self.upscaling() {
+            ("ewa_lanczossharp", "0.6")
+        } else {
+            ("lanczos", "0.0")
+        };
+        let Some(m) = &self.mpv else { return };
+        if m.get("scale").as_deref() != Some(scaler) {
+            self.set("scale", scaler);
+            self.set("scale-antiring", antiring);
+        }
+    }
+
+    /// Recalcula el escalado tras cambiar el tamaño de la ventana o de video.
+    pub fn refresh_scaling(&self) {
+        if self.settings.experimental {
+            let v = self.exp_effective();
+            self.apply_experimental_scale(v[ExpField::Scale.index()]);
+        }
+    }
+
+    /// Tamaño de salida real del video (descontando los márgenes de la ventana) frente al video.
+    fn upscaling(&self) -> bool {
+        let Some(m) = &self.mpv else { return false };
+        let ow = m.number("osd-dimensions/w")
+            - m.number("osd-dimensions/ml")
+            - m.number("osd-dimensions/mr");
+        let oh = m.number("osd-dimensions/h")
+            - m.number("osd-dimensions/mt")
+            - m.number("osd-dimensions/mb");
+        enlarges(m.number("dwidth"), m.number("dheight"), ow, oh)
+    }
+
+    /// Valores experimentales que se están aplicando ahora mismo.
+    pub fn exp_effective(&self) -> [u8; 8] {
+        let mut v = self.settings.exp_values();
+        if self.exp_compare {
+            return [0; 8];
+        }
+        let mut left = self.exp_perf_level;
+        for f in settings::EXP_PERF_ORDER {
+            if left == 0 {
+                break;
+            }
+            let i = f.index();
+            if v[i] > 0 {
+                v[i] -= 1;
+                left -= 1;
+            }
+        }
+        v
+    }
+
+    /// Siguiente mejora que la protección de rendimiento podría reducir.
+    pub fn next_perf_reduction(&self) -> Option<ExpField> {
+        let v = self.settings.exp_values();
+        let mut need = self.exp_perf_level as usize + 1;
+        for f in settings::EXP_PERF_ORDER {
+            if v[f.index()] > 0 {
+                need -= 1;
+                if need == 0 {
+                    return Some(f);
+                }
+            }
+        }
+        None
+    }
+
+    /// Mejora que está reducida ahora mismo, si la protección de rendimiento está actuando.
+    pub fn perf_reduction_field(&self) -> Option<ExpField> {
+        if self.exp_perf_level == 0 {
+            return None;
+        }
+        let v = self.settings.exp_values();
+        let mut need = self.exp_perf_level as usize;
+        for f in settings::EXP_PERF_ORDER {
+            if v[f.index()] > 0 {
+                need -= 1;
+                if need == 0 {
+                    return Some(f);
+                }
+            }
+        }
+        None
+    }
+
+    fn apply_motion_effective(&self, mode: u8) {
+        let (on, tscale) = match mode {
+            0 => (false, "oversample"),
+            1 => (self.auto_motion_needed(), "oversample"),
+            2 => (true, "mitchell"),
+            _ => (true, "oversample"),
+        };
+        self.set("video-sync", if on { "display-resample" } else { "audio" });
+        self.flag("interpolation", on);
+        self.set("tscale", tscale);
+    }
+
+    /// Recalcula el movimiento; se usa cuando ya se conocen los fps del video y del monitor.
+    pub fn apply_motion(&self) {
+        if self.settings.experimental {
+            let v = self.exp_effective();
+            self.apply_motion_effective(v[ExpField::Motion.index()]);
+        } else {
+            self.set(
+                "video-sync",
+                if self.settings.smooth {
+                    "display-resample"
+                } else {
+                    "audio"
+                },
+            );
+            self.flag("interpolation", self.settings.smooth);
+            self.set("tscale", "oversample");
+        }
+    }
+
+    fn auto_motion_needed(&self) -> bool {
+        let Some(m) = &self.mpv else { return false };
+        let fps = {
+            let x = m.number("container-fps");
+            if x > 0.0 {
+                x
+            } else {
+                m.number("estimated-vf-fps")
+            }
+        };
+        let display = {
+            let x = m.number("display-fps");
+            if x > 0.0 {
+                x
+            } else {
+                let y = m.number("estimated-display-fps");
+                if y > 0.0 {
+                    y
+                } else {
+                    win::display_hz()
+                }
+            }
+        };
+        motion_mismatch(fps, display)
     }
 
     pub fn is_hdr(&self) -> bool {
@@ -364,9 +640,24 @@ impl Player {
     }
     /// Lleva el video normal (SDR) al brillo del monitor HDR. En un video que ya es HDR quemaría las luces.
     fn apply_hdr(&self) {
-        let on = self.settings.auto_hdr && !self.gamma.is_empty() && !self.is_hdr();
+        let (wanted, level, is_exp) = if self.settings.experimental {
+            let v = self.exp_effective();
+            let level = v[ExpField::Hdr.index()];
+            (level > 0, level, true)
+        } else {
+            (self.settings.auto_hdr, 0, false)
+        };
+        let on = wanted && !self.gamma.is_empty() && !self.is_hdr();
         self.set("tone-mapping", if on { "bt.2446a" } else { "auto" });
         self.flag("inverse-tone-mapping", on);
+        self.set(
+            "target-peak",
+            if is_exp && on && level == 2 {
+                "300"
+            } else {
+                "auto"
+            },
+        );
     }
 
     /// Abre archivos, carpetas o una dirección. Con un solo archivo, la lista toma los videos de su carpeta.
@@ -592,6 +883,11 @@ impl Player {
         let hw = m
             .get("hwdec-current")
             .filter(|v| !v.is_empty() && v != "no");
+        let auto_hdr = if self.settings.experimental {
+            self.exp_effective()[ExpField::Hdr.index()] > 0
+        } else {
+            self.settings.auto_hdr
+        };
         vec![
             format!(
                 "Video: {}, {} × {}, {} fps",
@@ -614,7 +910,7 @@ impl Player {
                 match (self.is_hdr(), self.hdr_output()) {
                     (true, true) => "HDR",
                     (true, false) => "HDR, adaptado a pantalla normal",
-                    (false, true) if self.settings.auto_hdr => "normal, llevado a HDR",
+                    (false, true) if auto_hdr => "normal, llevado a HDR",
                     _ => "normal",
                 }
             ),
@@ -655,4 +951,52 @@ fn in_folder(dir: &Path) -> Vec<String> {
         .collect();
     l.sort_by(|a, b| win::natural(a, b));
     l
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::EXP_PRESETS;
+
+    #[test]
+    fn cadencia_automatica() {
+        assert!(motion_mismatch(23.976, 60.0));
+        assert!(motion_mismatch(24.0, 60.0));
+        assert!(motion_mismatch(25.0, 60.0));
+        assert!(!motion_mismatch(24.0, 48.0));
+        assert!(!motion_mismatch(30.0, 60.0));
+        assert!(!motion_mismatch(29.97, 59.94));
+        assert!(!motion_mismatch(25.0, 50.0));
+        assert!(!motion_mismatch(24.0, 24.0));
+        assert!(!motion_mismatch(0.0, 60.0));
+        assert!(!motion_mismatch(24.0, 0.0));
+    }
+
+    #[test]
+    fn escalado_solo_al_ampliar() {
+        assert!(enlarges(960.0, 540.0, 1100.0, 619.0));
+        assert!(!enlarges(1280.0, 720.0, 1100.0, 619.0));
+        assert!(!enlarges(1280.0, 720.0, 1280.0, 720.0));
+        assert!(!enlarges(1280.0, 720.0, 1920.0, 700.0));
+        assert!(!enlarges(0.0, 0.0, 1100.0, 619.0));
+        assert!(!enlarges(960.0, 540.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn reduccion_de_rendimiento() {
+        let mut p = Player::new(Settings::default());
+        p.settings.experimental = true;
+        p.settings.set_exp_profile(1); // Cine
+        assert_eq!(p.exp_effective(), EXP_PRESETS[1]);
+        assert_eq!(p.next_perf_reduction(), Some(ExpField::Detail));
+        p.exp_perf_level = 1;
+        assert_eq!(p.perf_reduction_field(), Some(ExpField::Detail));
+        assert_eq!(p.exp_effective()[ExpField::Detail.index()], 1);
+        assert_eq!(p.next_perf_reduction(), Some(ExpField::Scale));
+        p.exp_perf_level = 2;
+        assert_eq!(p.exp_effective()[ExpField::Scale.index()], 0);
+        p.exp_compare = true;
+        assert_eq!(p.exp_effective(), [0; 8]);
+        assert_eq!(p.perf_reduction_field(), Some(ExpField::Scale));
+    }
 }

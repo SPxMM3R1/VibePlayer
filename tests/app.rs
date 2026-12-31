@@ -1,7 +1,7 @@
 //! Prueba completa con videos generados. Necesita Windows, ffmpeg y libmpv-2.dll en recursos/native.
 //!   $env:VIBEPLAYER_PRUEBAS = "1"; cargo test --release
-//! La ventana se abre fuera de la pantalla y no toma el foco. Con VIBEPLAYER_CAPTURAS=carpeta, además
-//! se muestra unos segundos y guarda imágenes.
+//! La ventana se abre fuera de la pantalla, no toma el foco ni aparece en la barra de tareas, y no usa
+//! la salida de audio real. Con VIBEPLAYER_CAPTURAS=carpeta, además se muestra unos segundos y guarda imágenes.
 use std::{
     cell::Cell,
     path::{Path, PathBuf},
@@ -10,13 +10,13 @@ use std::{
 use vibeplayer::{
     app::{self, Act, Mouse, Options},
     player::Notice,
-    settings::{Settings, FONTS},
+    settings::{ExpField, Settings, EXP_PRESETS, EXP_PROFILES, FONTS},
     win,
 };
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 thread_local!(static BAD: Cell<u32> = const { Cell::new(0) });
@@ -33,6 +33,7 @@ fn key(k: VIRTUAL_KEY, ctrl: bool) {
             .as_ref()
             .map(|c| c.w.h)
             .or_else(|| a.url.as_ref().map(|u| u.w.h))
+            .or_else(|| a.calidad.as_ref().map(|q| q.w.h))
             .unwrap_or(a.main.h);
         a.shortcut(h.0 as isize, k.0, ctrl)
     });
@@ -203,7 +204,7 @@ fn main() {
         base.join("libmpv-2.dll"),
     )
     .expect("falta recursos/native/libmpv-2.dll");
-    let jobs: Vec<_> = (1..=2)
+    let mut jobs: Vec<_> = (1..=2)
         .map(|n| {
             Command::new("ffmpeg")
                 .args([
@@ -235,6 +236,36 @@ fn main() {
                 .expect("falta ffmpeg")
         })
         .collect();
+    jobs.push(
+        Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=640x360:r=30:d=30",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=d=30",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(data.join("Pequeno.mp4"))
+            .spawn()
+            .expect("falta ffmpeg"),
+    );
     assert!(Command::new("ffmpeg")
         .args([
             "-v",
@@ -974,7 +1005,7 @@ fn main() {
         save(main, "d-oculto");
         key(VK_S, true);
         let c = app::with(|a| a.config.as_ref().unwrap().w.h);
-        for i in 0..5 {
+        for i in 0..6 {
             click(false, Act::Tab(i));
             save(c, &format!("e-config{i}"));
         }
@@ -1131,6 +1162,580 @@ fn main() {
     ok("diálogo URL con recientes", is!(|a| a.url.is_some()), "");
     key(VK_ESCAPE, false);
     ok("URL con recientes se cancela", is!(|a| a.url.is_none()), "");
+
+    // Modo experimental de calidad: migración, motor, diálogo, comparación y vuelta al modo clásico.
+    app::with(|a| {
+        a.edit(|s| {
+            s.detail = true;
+            s.light = true;
+            s.smooth = true;
+            s.auto_hdr = true;
+            s.audio_boost = true;
+        })
+    });
+    key(VK_S, true);
+    click(false, Act::Tab(5));
+    ok(
+        "pestaña Experimental",
+        is!(|a| a.config.as_ref().is_some_and(|c| c.tab == 5)),
+        "",
+    );
+    ok(
+        "interruptor experimental visible",
+        is!(|a| a.config.as_ref().is_some_and(|c| c
+            .w
+            .hits
+            .iter()
+            .any(|(_, x)| *x == Act::Experimental))),
+        "",
+    );
+    click(false, Act::Experimental);
+    ok(
+        "experimental se activa",
+        is!(|a| a.player.settings.experimental),
+        "",
+    );
+    click(false, Act::Accept);
+    ok(
+        "migración de mejoras clásicas",
+        is!(|a| {
+            let s = &a.player.settings;
+            s.experimental
+                && s.exp_migrated
+                && s.exp_values() == [0, 2, 1, 1, 1, 0, 0, 1]
+                && s.detail
+                && s.light
+                && s.smooth
+                && s.auto_hdr
+                && s.audio_boost
+        }),
+        app::with(|a| format!("{:?}", a.player.settings.exp_values())),
+    );
+    let guardado = Settings::load();
+    ok(
+        "experimental se guarda",
+        guardado.experimental
+            && guardado.exp_migrated
+            && guardado.exp_values() == [0, 2, 1, 1, 1, 0, 0, 1],
+        "",
+    );
+    let sh = prop("glsl-shaders");
+    ok(
+        "motor experimental aplica",
+        sh.contains("cas_normal.glsl")
+            && sh.contains("luz_suave.glsl")
+            && !sh.contains("fsr.glsl")
+            && prop("gamma").starts_with('0')
+            && prop("contrast").starts_with('0')
+            && prop("af").contains("alimiter")
+            && prop("deband") == "no",
+        format!(
+            "shaders={sh} gamma={} contrast={} af={} deband={}",
+            prop("gamma"),
+            prop("contrast"),
+            prop("af"),
+            prop("deband")
+        ),
+    );
+
+    app::with(|a| a.act(Act::Boosts));
+    ok(
+        "diálogo Calidad abre",
+        is!(|a| a.calidad.is_some() && a.popups.is_empty()),
+        "",
+    );
+    let controles = app::with(|a| {
+        let q = a.calidad.as_ref().unwrap();
+        [
+            Act::CalidadProfile(1),
+            Act::CalidadSet(ExpField::Scale, 2),
+            Act::CalidadSet(ExpField::Detail, 3),
+            Act::CalidadSet(ExpField::Light, 2),
+            Act::CalidadSet(ExpField::Motion, 2),
+            Act::CalidadSet(ExpField::Hdr, 2),
+            Act::CalidadSet(ExpField::Deband, 3),
+            Act::CalidadSet(ExpField::Grain, 2),
+            Act::CalidadSet(ExpField::Audio, 2),
+            Act::CalidadCompare,
+            Act::CalidadClose,
+        ]
+        .iter()
+        .all(|w| q.w.hits.iter().any(|(_, x)| x == w))
+    });
+    ok("controles del diálogo", controles, "");
+
+    app::with(|a| a.act(Act::CalidadProfile(1)));
+    ok(
+        "perfil Cine",
+        is!(|a| a.player.settings.exp_profile() == Some(1)
+            && a.player.settings.exp_values() == EXP_PRESETS[1]),
+        app::with(|a| format!("{:?}", a.player.settings.exp_values())),
+    );
+    let sh = prop("glsl-shaders");
+    ok(
+        "Cine aplica el motor al reducir",
+        sh.contains("cas_normal.glsl")
+            && sh.contains("luz_suave.glsl")
+            && prop("scale") == "lanczos"
+            && prop("scale-antiring").starts_with("0.0")
+            && prop("af").contains("alimiter")
+            && prop("deband") == "yes"
+            && prop("deband-grain").starts_with("16")
+            && prop("inverse-tone-mapping") == "yes",
+        format!(
+            "shaders={sh} scale={} antiring={} af={} deband={} grain={} inverse={}",
+            prop("scale"),
+            prop("scale-antiring"),
+            prop("af"),
+            prop("deband"),
+            prop("deband-grain"),
+            prop("inverse-tone-mapping")
+        ),
+    );
+
+    app::with(|a| a.act(Act::CalidadSet(ExpField::Scale, 2)));
+    app::pump(500);
+    let vp = prop("vo-passes");
+    ok(
+        "FSR no actúa al reducir",
+        prop("glsl-shaders").contains("fsr.glsl")
+            && prop("scale") == "lanczos"
+            && !vp.contains("VibePlayer: FSR 1.0"),
+        format!(
+            "{} | {}",
+            prop("glsl-shaders"),
+            vp.chars().take(200).collect::<String>()
+        ),
+    );
+
+    let pequeno = data.join("Pequeno.mp4");
+    app::with(|a| a.player.open(vec![pequeno.to_string_lossy().into()]));
+    ok(
+        "abre video pequeño para ampliar",
+        wait(5000, |a| {
+            a.player.loaded
+                && a.player.time > 0.1
+                && a.player
+                    .current()
+                    .is_some_and(|p| p.ends_with("Pequeno.mp4"))
+        }),
+        app::with(|a| format!("{:?}", a.player.current())),
+    );
+    app::pump(500);
+    let vp = prop("vo-passes");
+    ok(
+        "FSR actúa al ampliar",
+        prop("glsl-shaders").contains("fsr.glsl")
+            && vp.contains("VibePlayer: FSR 1.0")
+            && is!(|a| a.player.settings.exp_values()[ExpField::Scale.index()] == 2),
+        format!(
+            "{} | {}",
+            prop("glsl-shaders"),
+            vp.chars().take(260).collect::<String>()
+        ),
+    );
+    app::with(|a| a.act(Act::CalidadSet(ExpField::Scale, 1)));
+    app::pump(400);
+    ok(
+        "Auto usa el escalador al ampliar",
+        prop("scale") == "ewa_lanczossharp"
+            && prop("scale-antiring").starts_with("0.6")
+            && !prop("glsl-shaders").contains("fsr.glsl"),
+        format!("{} {}", prop("scale"), prop("scale-antiring")),
+    );
+
+    app::with(|a| {
+        a.act(Act::CalidadSet(ExpField::Scale, 2));
+        a.act(Act::CalidadSet(ExpField::Detail, 3));
+        a.act(Act::CalidadSet(ExpField::Light, 2));
+    });
+    app::pump(500);
+    let sh = prop("glsl-shaders");
+    let vp = prop("vo-passes");
+    ok(
+        "FSR + detalle fuerte + luz noche",
+        sh.contains("fsr.glsl")
+            && sh.contains("cas_fuerte.glsl")
+            && sh.contains("luz_noche.glsl")
+            && prop("scale") == "lanczos"
+            && vp.contains("VibePlayer: FSR 1.0")
+            && vp.contains("realce de detalle")
+            && vp.contains("realce de luz")
+            && is!(|a| a.player.settings.exp_profile().is_none()),
+        format!(
+            "{sh} | vo-passes: {}",
+            vp.chars().take(260).collect::<String>()
+        ),
+    );
+
+    app::with(|a| a.act(Act::CalidadSet(ExpField::Motion, 2)));
+    ok(
+        "movimiento suave",
+        prop("video-sync") == "display-resample"
+            && prop("interpolation") == "yes"
+            && prop("tscale") == "mitchell",
+        format!(
+            "{} {} {}",
+            prop("video-sync"),
+            prop("interpolation"),
+            prop("tscale")
+        ),
+    );
+    app::with(|a| a.act(Act::CalidadSet(ExpField::Motion, 3)));
+    ok(
+        "movimiento intenso",
+        prop("video-sync") == "display-resample"
+            && prop("interpolation") == "yes"
+            && prop("tscale") == "oversample",
+        "",
+    );
+
+    app::with(|a| a.act(Act::CalidadSet(ExpField::Hdr, 2)));
+    ok(
+        "HDR suave",
+        prop("inverse-tone-mapping") == "yes"
+            && prop("target-peak") == "300"
+            && prop("tone-mapping") == "bt.2446a",
+        format!(
+            "{} {} {}",
+            prop("inverse-tone-mapping"),
+            prop("target-peak"),
+            prop("tone-mapping")
+        ),
+    );
+    app::with(|a| a.act(Act::CalidadSet(ExpField::Hdr, 3)));
+    ok(
+        "HDR normal",
+        prop("inverse-tone-mapping") == "yes" && prop("target-peak") == "auto",
+        prop("target-peak"),
+    );
+
+    app::with(|a| a.act(Act::CalidadSet(ExpField::Audio, 2)));
+    let af = prop("af");
+    ok(
+        "audio Voces",
+        af.contains("highpass=f=80") && af.contains("acompressor") && af.contains("alimiter"),
+        af,
+    );
+    app::with(|a| a.act(Act::CalidadSet(ExpField::Audio, 3)));
+    let af = prop("af");
+    ok(
+        "audio Noche",
+        af.contains("threshold=0.08") && af.contains("alimiter"),
+        af,
+    );
+    app::with(|a| a.edit(|s| s.bitstream = true));
+    ok(
+        "audio directo desactiva filtros",
+        prop("af").is_empty() && is!(|a| a.player.settings.exp_audio == 3),
+        "",
+    );
+    app::with(|a| a.edit(|s| s.bitstream = false));
+    ok(
+        "audio vuelve",
+        prop("af").contains("highpass=f=50"),
+        prop("af"),
+    );
+
+    app::with(|a| {
+        a.act(Act::CalidadSet(ExpField::Deband, 3));
+        a.act(Act::CalidadSet(ExpField::Grain, 2));
+    });
+    ok(
+        "deband y grano",
+        prop("deband") == "yes"
+            && prop("deband-iterations") == "2"
+            && prop("deband-threshold").starts_with("64")
+            && prop("deband-range").starts_with("20")
+            && prop("deband-grain").starts_with("48"),
+        format!(
+            "{} {} {} {} {}",
+            prop("deband"),
+            prop("deband-iterations"),
+            prop("deband-threshold"),
+            prop("deband-range"),
+            prop("deband-grain")
+        ),
+    );
+
+    app::with(|a| a.act(Act::CalidadProfile(1)));
+    app::with(|a| {
+        a.player.exp_perf_level = 1;
+        a.player.apply();
+    });
+    let sh = prop("glsl-shaders");
+    ok(
+        "protección reduce detalle",
+        sh.contains("cas_suave.glsl")
+            && !sh.contains("cas_normal.glsl")
+            && is!(
+                |a| a.player.perf_reduction_field() == Some(ExpField::Detail)
+                    && a.player.exp_effective()[ExpField::Detail.index()] == 1
+            ),
+        sh,
+    );
+    app::with(|a| {
+        a.player.exp_perf_level = 0;
+        a.player.apply();
+    });
+    ok(
+        "reducción se restaura",
+        prop("glsl-shaders").contains("cas_normal.glsl"),
+        prop("glsl-shaders"),
+    );
+
+    let at = app::with(|a| {
+        let q = a.calidad.as_ref().unwrap();
+        let (rr, _) =
+            q.w.hits
+                .iter()
+                .find(|(_, x)| *x == Act::CalidadCompare)
+                .unwrap();
+        let k = unsafe { GetDpiForWindow(q.w.h) } as f32 / 96.0;
+        (
+            q.w.h.0 as isize,
+            ((rr.x + rr.w / 2.0) * k) as i32,
+            ((rr.y + rr.h / 2.0) * k) as i32,
+        )
+    });
+    app::with(|a| a.mouse(at.0, Mouse::Down, at.1, at.2));
+    app::pump(80);
+    ok(
+        "comparar suspende mejoras",
+        is!(|a| a.player.exp_compare && a.player.exp_effective() == [0; 8])
+            && prop("glsl-shaders").is_empty()
+            && prop("af").is_empty()
+            && prop("deband") == "no"
+            && prop("inverse-tone-mapping") == "no"
+            && prop("interpolation") == "no",
+        format!(
+            "shaders={:?} af={:?} deband={:?} inverse={:?} interp={:?}",
+            prop("glsl-shaders"),
+            prop("af"),
+            prop("deband"),
+            prop("inverse-tone-mapping"),
+            prop("interpolation")
+        ),
+    );
+    app::with(|a| a.mouse(at.0, Mouse::Up, at.1, at.2));
+    app::pump(80);
+    let sh = prop("glsl-shaders");
+    ok(
+        "soltar restaura mejoras",
+        is!(|a| !a.player.exp_compare)
+            && sh.contains("cas_normal.glsl")
+            && sh.contains("luz_suave.glsl")
+            && prop("af").contains("alimiter")
+            && prop("deband") == "yes"
+            && prop("inverse-tone-mapping") == "yes",
+        format!(
+            "shaders={sh} af={} deband={} inverse={}",
+            prop("af"),
+            prop("deband"),
+            prop("inverse-tone-mapping")
+        ),
+    );
+
+    key(VK_ESCAPE, false);
+    ok(
+        "diálogo Calidad cierra con Esc",
+        is!(|a| a.calidad.is_none()),
+        "",
+    );
+    key(VK_APPS, false);
+    let etiquetas: Vec<String> = app::with(|a| {
+        a.popups
+            .first()
+            .map(|p| p.items.iter().map(|i| i.label.clone()).collect())
+            .unwrap_or_default()
+    });
+    let menu_exp = is!(|a| a.popups.len() == 1)
+        && etiquetas.iter().any(|x| x == "Calidad experimental")
+        && !etiquetas.iter().any(|x| x == "Mejoras");
+    ok("menú reemplaza Mejoras", menu_exp, format!("{etiquetas:?}"));
+    let submenu: Vec<String> = app::with(|a| {
+        a.popups
+            .first()
+            .and_then(|p| p.items.iter().find(|i| i.label == "Calidad experimental"))
+            .map(|i| i.sub.iter().map(|s| s.label.clone()).collect())
+            .unwrap_or_default()
+    });
+    ok(
+        "submenú de perfiles",
+        submenu.iter().any(|x| x == "Abrir calidad…")
+            && EXP_PROFILES.iter().all(|p| submenu.iter().any(|x| x == p)),
+        format!("{submenu:?}"),
+    );
+    key(VK_ESCAPE, false);
+    app::with(|a| a.act(Act::CalidadProfile(0)));
+    ok(
+        "perfil Natural desde comando",
+        is!(|a| a.player.settings.exp_profile() == Some(0)
+            && a.player.settings.exp_values() == [0; 8])
+            && prop("glsl-shaders").is_empty()
+            && prop("af").is_empty()
+            && prop("deband") == "no"
+            && prop("interpolation") == "no"
+            && prop("inverse-tone-mapping") == "no",
+        format!(
+            "shaders={:?} af={:?} deband={:?} interp={:?} hdr={:?}",
+            prop("glsl-shaders"),
+            prop("af"),
+            prop("deband"),
+            prop("interpolation"),
+            prop("inverse-tone-mapping")
+        ),
+    );
+
+    key(VK_S, true);
+    click(false, Act::Tab(5));
+    click(false, Act::Experimental);
+    click(false, Act::Accept);
+    let sh = prop("glsl-shaders");
+    let clasico = is!(|a| !a.player.settings.experimental
+        && a.player.settings.detail
+        && a.player.settings.light
+        && a.player.settings.smooth
+        && a.player.settings.auto_hdr
+        && a.player.settings.audio_boost)
+        && sh.contains("detalle.glsl")
+        && !sh.contains("fsr.glsl")
+        && !sh.contains("cas_")
+        && prop("gamma").starts_with('8')
+        && prop("contrast").starts_with('4')
+        && prop("af").contains("dynaudnorm")
+        && !prop("af").contains("alimiter")
+        && prop("deband") == "yes"
+        && prop("scale") == "lanczos"
+        && prop("scale-antiring").starts_with("0.0")
+        && prop("video-sync") == "display-resample"
+        && prop("interpolation") == "yes"
+        && prop("inverse-tone-mapping") == "yes"
+        && prop("target-peak") == "auto";
+    ok(
+        "modo clásico vuelve tal cual",
+        clasico,
+        format!(
+            "shaders={sh} gamma={} contrast={} af={} deband={} sync={} hdr={} peak={}",
+            prop("gamma"),
+            prop("contrast"),
+            prop("af"),
+            prop("deband"),
+            prop("video-sync"),
+            prop("inverse-tone-mapping"),
+            prop("target-peak")
+        ),
+    );
+    let guardado = Settings::load();
+    ok(
+        "ajustes clásicos y experimentales separados",
+        !guardado.experimental
+            && guardado.exp_migrated
+            && guardado.exp_values() == [0; 8]
+            && guardado.detail
+            && guardado.light
+            && guardado.smooth
+            && guardado.auto_hdr
+            && guardado.audio_boost,
+        format!("{:?}", guardado.exp_values()),
+    );
+    key(VK_S, true);
+    click(false, Act::Tab(5));
+    click(false, Act::Experimental);
+    click(false, Act::Accept);
+    ok(
+        "reapertura conserva ajustes experimentales",
+        is!(|a| a.player.settings.experimental
+            && a.player.settings.exp_profile() == Some(0)
+            && a.player.settings.exp_values() == [0; 8]),
+        "",
+    );
+    key(VK_S, true);
+    click(false, Act::Tab(5));
+    click(false, Act::Experimental);
+    click(false, Act::Accept);
+    ok(
+        "vuelve a quedar en modo clásico",
+        is!(|a| !a.player.settings.experimental),
+        "",
+    );
+
+    if let Some(out) = std::env::var_os("VIBEPLAYER_CAPTURAS").map(PathBuf::from) {
+        let _ = std::fs::create_dir_all(&out);
+        let save = |h, n: &str| {
+            app::pump(500);
+            shot(h, &out.join(format!("{n}.bmp")));
+        };
+        let main = app::with(|a| a.main.h);
+        unsafe {
+            let _ = SetWindowPos(
+                main,
+                HWND_TOPMOST,
+                200,
+                150,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        app::pump(700);
+        key(VK_S, true);
+        click(false, Act::Tab(5));
+        let c = app::with(|a| a.config.as_ref().unwrap().w.h);
+        save(c, "h-exp-config-off");
+        click(false, Act::Experimental);
+        save(c, "i-exp-config-on");
+        click(false, Act::Accept);
+        app::with(|a| a.act(Act::Boosts));
+        app::with(|a| a.act(Act::CalidadProfile(1)));
+        let q = app::with(|a| a.calidad.as_ref().unwrap().w.h);
+        save(main, "j-exp-calidad");
+        save(q, "k-exp-dialogo");
+        app::with(|a| a.edit(|s| s.bitstream = true));
+        app::with(|a| {
+            a.player.exp_perf_level = 1;
+            a.player.apply();
+        });
+        save(main, "l-exp-avisos");
+        save(q, "m-exp-avisos-dialogo");
+        app::with(|a| a.edit(|s| s.bitstream = false));
+        app::with(|a| {
+            a.player.exp_perf_level = 0;
+            a.player.apply();
+        });
+        let at = app::with(|a| {
+            let q = a.calidad.as_ref().unwrap();
+            let (rr, _) =
+                q.w.hits
+                    .iter()
+                    .find(|(_, x)| *x == Act::CalidadCompare)
+                    .unwrap();
+            let k = unsafe { GetDpiForWindow(q.w.h) } as f32 / 96.0;
+            (
+                q.w.h.0 as isize,
+                ((rr.x + rr.w / 2.0) * k) as i32,
+                ((rr.y + rr.h / 2.0) * k) as i32,
+            )
+        });
+        app::with(|a| a.mouse(at.0, Mouse::Down, at.1, at.2));
+        save(q, "n-exp-comparar");
+        app::with(|a| a.mouse(at.0, Mouse::Up, at.1, at.2));
+        key(VK_ESCAPE, false);
+        key(VK_APPS, false);
+        app::pump(300);
+        save(main, "o-exp-menu");
+        key(VK_ESCAPE, false);
+        key(VK_S, true);
+        click(false, Act::Tab(1));
+        let c = app::with(|a| a.config.as_ref().unwrap().w.h);
+        save(c, "p-exp-config-video");
+        click(false, Act::Cancel);
+        key(VK_S, true);
+        click(false, Act::Tab(5));
+        click(false, Act::Experimental);
+        click(false, Act::Accept);
+    }
+
     app::with(|a| a.quit());
     ok("guarda al salir", data.join("settings.json").exists(), "");
     println!("fallos: {}", BAD.get());

@@ -4,8 +4,9 @@
 //! dos veces a la vez, aunque Windows llame a la ventana mientras se está atendiendo otro evento.
 //!
 //! El código se reparte en submódulos: `events` (cola, mensajes, teclado, ratón y menús), `overlay`
-//! (barra de controles, OSD y dibujo), `playlist` (lista de reproducción), `settings_ui` (configuración)
-//! y `url` (diálogo para abrir enlaces). Este archivo conserva el estado y el ciclo de vida.
+//! (barra de controles, OSD y dibujo), `playlist` (lista de reproducción), `settings_ui`
+//! (configuración), `url` (diálogo para abrir enlaces) y `calidad` (diálogo de calidad
+//! experimental). Este archivo conserva el estado y el ciclo de vida.
 use crate::{
     assoc,
     gfx::*,
@@ -34,12 +35,14 @@ use windows::Win32::UI::{
     Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*,
 };
 
+mod calidad;
 mod events;
 mod overlay;
 mod playlist;
 mod settings_ui;
 mod url;
 
+use calidad::{draw_calidad, CalidadDialog, CalidadView};
 use events::wndproc;
 pub use events::{send, with};
 use overlay::{draw_popup, popup_rows};
@@ -62,12 +65,13 @@ const SOFT: u32 = 0xFFC3BFCB;
 const LINE: u32 = 0x26FFFFFF;
 const GLASS: u32 = 0xB3211D28;
 
-const TABS: [(&str, char); 5] = [
+const TABS: [(&str, char); 6] = [
     ("General", '\u{E713}'),
     ("Vídeo", '\u{E714}'),
     ("Audio", '\u{E767}'),
     ("Subtítulos", '\u{E7F0}'),
     ("Archivos", '\u{E8B7}'),
+    ("Experimental", '\u{E9D9}'),
 ];
 
 // ---------------------------------------------------------------- eventos
@@ -114,6 +118,7 @@ thread_local! {
     static OVERLAY: Cell<isize> = const { Cell::new(0) };
     static CONFIG: Cell<isize> = const { Cell::new(0) };
     static URL: Cell<isize> = const { Cell::new(0) };
+    static CALIDAD: Cell<isize> = const { Cell::new(0) };
     static FULL: Cell<bool> = const { Cell::new(false) };
     static CURSOR: Cell<Option<PCWSTR>> = const { Cell::new(Some(IDC_ARROW)) };
     static READY: Cell<bool> = const { Cell::new(false) };
@@ -132,6 +137,7 @@ fn hwnd(i: isize) -> HWND {
 
 /// Pone o quita una ventana de la barra de tareas. Windows exige ocultarla y mostrarla para que lo note.
 fn taskbar(h: HWND, on: bool) {
+    let on = on && !testing();
     unsafe {
         let style = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
         let want = if on {
@@ -209,6 +215,12 @@ pub enum Act {
     UrlCancel,
     UrlClose,
     UrlRecent(usize),
+    Experimental,
+    ExpGuard,
+    CalidadClose,
+    CalidadCompare,
+    CalidadProfile(usize),
+    CalidadSet(settings::ExpField, u8),
 }
 impl Act {
     /// Zonas del panel que no son un botón: sirven para mover la ventana.
@@ -382,6 +394,8 @@ const T_HIDE: usize = 1;
 const T_OSD: usize = 2;
 const T_INFO: usize = 3;
 const T_TIP: usize = 4;
+const T_PERF: usize = 5;
+const T_SCALE: usize = 6;
 
 pub struct App {
     gfx: Gfx,
@@ -395,6 +409,7 @@ pub struct App {
     pub list: Option<List>,
     pub config: Option<Config>,
     pub url: Option<UrlDialog>,
+    pub calidad: Option<CalidadDialog>,
     pub popups: Vec<Popup>,
     pub panel: bool,
     open: Open,
@@ -421,6 +436,10 @@ pub struct App {
     lengths: HashMap<String, Option<f64>>,
     /// Margen de los subtítulos aplicado ahora.
     lift: i32,
+    /// La protección de rendimiento está vigilando.
+    perf_timer: bool,
+    perf_last: Option<f64>,
+    perf_good: u8,
 }
 
 /// Cómo abrir la ventana. Las pruebas la abren sin tomar el foco.
@@ -459,8 +478,11 @@ fn create(
 const CLASS: PCWSTR = w!("VibePlayer");
 /// La ventana principal tiene su propia clase para que otro VibePlayer la encuentre.
 const MAIN_CLASS: PCWSTR = w!("VibePlayer.Principal");
+/// Las pruebas no hablan con un VibePlayer abierto ni aparecen en su barra de tareas.
+const MAIN_CLASS_TEST: PCWSTR = w!("VibePlayer.Principal.Pruebas");
 const LAUNCH: usize = 0x56425031;
 const IN_USE: PCWSTR = w!("VibePlayer.EnUso");
+const IN_USE_TEST: PCWSTR = w!("VibePlayer.EnUso.Pruebas");
 const FRAME: WINDOW_STYLE = WINDOW_STYLE(
     WS_POPUP.0
         | WS_THICKFRAME.0
@@ -470,6 +492,35 @@ const FRAME: WINDOW_STYLE = WINDOW_STYLE(
         | WS_CLIPCHILDREN.0,
 );
 
+fn testing() -> bool {
+    std::env::var_os("VIBEPLAYER_PRUEBAS").is_some()
+}
+
+/// Estilo extra de las ventanas de prueba: ocultas de la barra de tareas y sin poder activarse.
+fn test_ex() -> WINDOW_EX_STYLE {
+    if testing() {
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+    } else {
+        WINDOW_EX_STYLE(0)
+    }
+}
+
+fn main_class() -> PCWSTR {
+    if testing() {
+        MAIN_CLASS_TEST
+    } else {
+        MAIN_CLASS
+    }
+}
+
+fn in_use() -> PCWSTR {
+    if testing() {
+        IN_USE_TEST
+    } else {
+        IN_USE
+    }
+}
+
 /// Crea la ventana y arranca el motor.
 pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), String> {
     let e = |e: windows::core::Error| e.message();
@@ -477,7 +528,7 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let inst: HINSTANCE = GetModuleHandleW(None).map_err(e)?.into();
-        for class in [CLASS, MAIN_CLASS] {
+        for class in [CLASS, main_class()] {
             RegisterClassExW(&WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 style: CS_DBLCLKS,
@@ -491,17 +542,19 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
             });
         }
         // El instalador espera a que se suelte este aviso; y la app, a que termine una instalación en curso.
-        let _ = CreateMutexW(None, false, IN_USE);
-        for _ in 0..150 {
-            let Ok(m) = OpenMutexW(
-                SYNCHRONIZATION_SYNCHRONIZE,
-                false,
-                w!("VibePlayer.Instalando"),
-            ) else {
-                break;
-            };
-            let _ = CloseHandle(m);
-            std::thread::sleep(std::time::Duration::from_millis(100));
+        let _ = CreateMutexW(None, false, in_use());
+        if !testing() {
+            for _ in 0..150 {
+                let Ok(m) = OpenMutexW(
+                    SYNCHRONIZATION_SYNCHRONIZE,
+                    false,
+                    w!("VibePlayer.Instalando"),
+                ) else {
+                    break;
+                };
+                let _ = CloseHandle(m);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
         }
         let mut settings = Settings::load();
         settings.volume = settings.volume.clamp(0.0, 100.0);
@@ -523,9 +576,14 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
             bottom: y + hh,
         };
         let main = create(
-            WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW,
+            WS_EX_NOREDIRECTIONBITMAP
+                | if testing() {
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+                } else {
+                    WS_EX_APPWINDOW
+                },
             FRAME,
-            MAIN_CLASS,
+            main_class(),
             "VibePlayer",
             a,
             HWND::default(),
@@ -579,7 +637,11 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
         // La barra es la única ventana activable sin vídeo; con vídeo, WM_MOUSEACTIVATE le quita el foco.
         // Sin vídeo la barra ocupa la entrada de la barra de tareas; al reproducir se la cede a la ventana principal.
         let over = create(
-            WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP,
+            if testing() {
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+            } else {
+                WS_EX_APPWINDOW
+            } | WS_EX_NOREDIRECTIONBITMAP,
             WS_POPUP,
             CLASS,
             "VibePlayer",
@@ -611,6 +673,7 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
             list: None,
             config: None,
             url: None,
+            calidad: None,
             popups: vec![],
             panel: true,
             open: Open::None,
@@ -631,6 +694,9 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
             defaults: vec![],
             lengths: HashMap::new(),
             lift: 0,
+            perf_timer: false,
+            perf_last: None,
+            perf_good: 0,
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
         send(Ev::Layout);
@@ -663,6 +729,9 @@ pub fn start(files: Vec<String>, opts: Options) -> std::result::Result<(), Strin
 
 /// Si ya hay un VibePlayer abierto, le entrega los archivos y devuelve `true`.
 fn hand_over(files: &[String]) -> bool {
+    if testing() {
+        return false;
+    }
     // La otra ventana puede tener otra carpeta de trabajo: las rutas van completas.
     let full: Vec<String> = files
         .iter()
@@ -678,7 +747,7 @@ fn hand_over(files: &[String]) -> bool {
     unsafe {
         for _ in 0..100 {
             // La ventana puede estar oculta (solo la barra): se le entregan igualmente los archivos.
-            if let Ok(h) = FindWindowW(MAIN_CLASS, None) {
+            if let Ok(h) = FindWindowW(main_class(), None) {
                 let (mut pid, mut answer) = (0, 0);
                 GetWindowThreadProcessId(h, Some(&mut pid));
                 let _ = AllowSetForegroundWindow(pid);
@@ -701,7 +770,7 @@ fn hand_over(files: &[String]) -> bool {
                 }
             }
             // Quien crea el aviso es el primero y sigue adelante; se conserva hasta que termina el proceso.
-            let Ok(m) = CreateMutexW(None, false, IN_USE) else {
+            let Ok(m) = CreateMutexW(None, false, in_use()) else {
                 return false;
             };
             if GetLastError() != ERROR_ALREADY_EXISTS {
@@ -777,6 +846,9 @@ impl App {
         if let Some(u) = self.url.as_mut().filter(|u| id(u.w.h) == h) {
             return Some(&mut u.w);
         }
+        if let Some(q) = self.calidad.as_mut().filter(|q| id(q.w.h) == h) {
+            return Some(&mut q.w);
+        }
         if let Some(l) = self.list.as_mut().filter(|l| id(l.w.h) == h) {
             return Some(&mut l.w);
         }
@@ -834,6 +906,32 @@ impl App {
             self.osd = Some(n);
             self.after(T_OSD, 1200);
             self.over.dirty = true
+        }
+        if self.player.settings.experimental && self.open == Open::Boosts {
+            self.open = Open::None;
+        }
+        let want_perf = self.player.settings.experimental
+            && self.player.settings.exp_perf_guard
+            && self.player.loaded;
+        if want_perf {
+            if !self.perf_timer {
+                self.perf_timer = true;
+                self.perf_last = None;
+                self.perf_good = 0;
+                self.after(T_PERF, 2000);
+            }
+        } else if self.perf_timer {
+            self.perf_timer = false;
+            self.stop(T_PERF);
+            self.perf_last = None;
+            self.perf_good = 0;
+            if self.player.exp_perf_level != 0 {
+                self.player.exp_perf_level = 0;
+                self.player.apply();
+            }
+            if let Some(q) = &mut self.calidad {
+                q.w.dirty = true;
+            }
         }
         self.over.dirty |= self.panel;
         self.find_lengths();
@@ -939,6 +1037,9 @@ impl App {
                     ch.max(1),
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
+                if self.player.settings.experimental && self.player.loaded {
+                    self.after(T_SCALE, 180);
+                }
             }
             let _ = SetWindowPos(
                 self.over.h,
@@ -1042,10 +1143,12 @@ impl App {
             Act::List => self.toggle_list(),
             Act::Info => self.toggle_info(),
             Act::Boosts => {
-                self.open = if self.open == Open::Boosts {
-                    Open::None
+                if p.settings.experimental {
+                    self.open_calidad()
+                } else if self.open == Open::Boosts {
+                    self.open = Open::None
                 } else {
-                    Open::Boosts
+                    self.open = Open::Boosts
                 }
             }
             Act::Sound => {
@@ -1056,18 +1159,25 @@ impl App {
                 }
             }
             Act::Boost(i) => {
-                let v = BOOSTS[i].1(&mut p.settings);
-                *v = !*v;
-                p.apply();
-                p.settings.save();
-                if BOOSTS[i].0.starts_with("HDR")
-                    && p.settings.auto_hdr
-                    && p.loaded
-                    && !p.hdr_output()
-                {
-                    p.notice = Some(Notice::Text("Activa HDR en Windows para notarlo".into()))
+                if !p.settings.experimental {
+                    let v = BOOSTS[i].1(&mut p.settings);
+                    *v = !*v;
+                    p.apply();
+                    p.settings.save();
+                    if BOOSTS[i].0.starts_with("HDR")
+                        && p.settings.auto_hdr
+                        && p.loaded
+                        && !p.hdr_output()
+                    {
+                        p.notice = Some(Notice::Text("Activa HDR en Windows para notarlo".into()))
+                    }
                 }
             }
+            Act::Experimental => self.edit(|s| s.experimental = !s.experimental),
+            Act::ExpGuard => self.edit(|s| s.exp_perf_guard = !s.exp_perf_guard),
+            Act::CalidadClose => self.close_calidad(),
+            Act::CalidadProfile(i) => self.cal_set_profile(i),
+            Act::CalidadSet(f, v) => self.cal_set_field(f, v),
             Act::Update => self.update_click(),
             Act::Min => {
                 if self.player.loaded {
@@ -1140,7 +1250,8 @@ impl App {
             | Act::UrlPlay
             | Act::UrlCancel
             | Act::UrlClose
-            | Act::UrlRecent(..) => {}
+            | Act::UrlRecent(..)
+            | Act::CalidadCompare => {}
         }
         self.over.dirty = true;
         self.sync();
@@ -1169,7 +1280,7 @@ impl App {
             }
             Cmd::Pick(c, i, v) => {
                 let tab = self.config.as_ref().map_or(0, |c| c.tab);
-                if let Row::Pick(_, _, get) = page(tab)[c][i] {
+                if let Row::Pick(_, _, get) = page(tab, self.player.settings.experimental)[c][i] {
                     self.edit(|s| *get(s) = v)
                 }
             }
@@ -1370,6 +1481,9 @@ impl App {
         if self.url.is_some() {
             self.close_url()
         }
+        if self.calidad.is_some() {
+            self.close_calidad()
+        }
         if self.config.is_some() {
             self.close_config(false)
         }
@@ -1403,8 +1517,24 @@ impl App {
     /// Cambia los ajustes y los aplica al momento.
     pub fn edit(&mut self, f: impl FnOnce(&mut Settings)) {
         let top = self.player.settings.on_top;
+        let before = (
+            self.player.settings.experimental,
+            self.player.settings.exp_values(),
+        );
         f(&mut self.player.settings);
+        let after = (
+            self.player.settings.experimental,
+            self.player.settings.exp_values(),
+        );
+        if before != after {
+            self.player.exp_perf_level = 0;
+            self.perf_last = None;
+            self.perf_good = 0;
+        }
         let s = &self.player.settings;
+        if s.experimental {
+            self.open = Open::None;
+        }
         if s.on_top != top {
             self.top(s.on_top)
         }
@@ -1417,6 +1547,9 @@ impl App {
         }
         if let Some(c) = &mut self.config {
             c.w.dirty = true
+        }
+        if let Some(q) = &mut self.calidad {
+            q.w.dirty = true
         }
     }
 
@@ -1476,6 +1609,13 @@ impl App {
             });
             self.url = Some(u);
         }
+        if let Some(mut q) = self.calidad.take_if(|q| q.w.dirty) {
+            let view = CalidadView::from(&self.player);
+            ok &= q.w.paint(&self.gfx, |g, w, h, hover| {
+                draw_calidad(g, w, h, hover, &view)
+            });
+            self.calidad = Some(q);
+        }
         for i in 0..self.popups.len() {
             if !self.popups[i].w.dirty {
                 continue;
@@ -1504,6 +1644,7 @@ impl App {
             .chain(self.list.as_mut().map(|l| &mut l.w))
             .chain(self.config.as_mut().map(|c| &mut c.w))
             .chain(self.url.as_mut().map(|u| &mut u.w))
+            .chain(self.calidad.as_mut().map(|q| &mut q.w))
             .chain(self.popups.iter_mut().map(|p| &mut p.w));
         for w in wins {
             w.surf = None;

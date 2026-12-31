@@ -15,7 +15,7 @@ pub(crate) enum Row {
     Note(&'static str),
 }
 
-pub(crate) fn page(tab: usize) -> [Vec<Row>; 2] {
+pub(crate) fn page(tab: usize, experimental: bool) -> [Vec<Row>; 2] {
     use Row::*;
     match tab {
         0 => [
@@ -61,16 +61,21 @@ pub(crate) fn page(tab: usize) -> [Vec<Row>; 2] {
                 Head("Desentrelazar"),
                 Pick("Modo", vec!["Auto", "Desactivar"], |s| &mut s.deinterlace),
             ],
-            vec![
-                Head("Proyección"),
-                Pick(
-                    "Formato de imagen",
-                    vec!["Original", "16:9", "4:3", "2.35:1"],
-                    |s| &mut s.aspect,
-                ),
-                Head("HDR"),
-                Check("Llevar videos normales a HDR", |s| &mut s.auto_hdr),
-            ],
+            {
+                let mut right = vec![
+                    Head("Proyección"),
+                    Pick(
+                        "Formato de imagen",
+                        vec!["Original", "16:9", "4:3", "2.35:1"],
+                        |s| &mut s.aspect,
+                    ),
+                ];
+                if !experimental {
+                    right.push(Head("HDR"));
+                    right.push(Check("Llevar videos normales a HDR", |s| &mut s.auto_hdr));
+                }
+                right
+            },
         ],
         2 => [
             vec![
@@ -99,7 +104,7 @@ pub(crate) fn page(tab: usize) -> [Vec<Row>; 2] {
                 Associate,
             ],
         ],
-        _ => {
+        3 => {
             let mut fonts = vec!["Agency FB"];
             fonts.extend(settings::FONTS.iter().filter(|f| !f.contains("WinUI")));
             fonts.extend(["Segoe UI", "Bahnschrift", "Arial", "Verdana"]);
@@ -130,6 +135,8 @@ pub(crate) fn page(tab: usize) -> [Vec<Row>; 2] {
                 ],
             ]
         }
+        5 => [vec![], vec![]],
+        _ => [vec![], vec![]],
     }
 }
 
@@ -150,6 +157,260 @@ fn row_height(row: &Row) -> f32 {
         Row::Associate => 46.0,
         Row::Note(_) => 19.0,
     }
+}
+
+fn text_lines(g: &Gfx, text: &str, size: f32, bold: bool, width: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for word in text.split_whitespace() {
+        let cand = if cur.is_empty() {
+            word.to_string()
+        } else {
+            format!("{cur} {word}")
+        };
+        if g.text_width(&cand, size, bold) <= width || cur.is_empty() {
+            cur = cand;
+        } else {
+            lines.push(cur);
+            cur = word.to_string();
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+fn text_block(g: &Gfx, text: &str, x: f32, mut y: f32, w: f32, color: u32) -> f32 {
+    for line in text_lines(g, text, 12.5, false, w) {
+        g.text(&line, r(x, y, w, 18.0), 12.5, false, Align::Left, color);
+        y += 18.0;
+    }
+    y
+}
+
+fn exp_switch(g: &Gfx, a: R, on: bool, hover: bool, focus: bool) {
+    let b = r(a.x + a.w - 40.0, a.y + (a.h - 23.0) / 2.0, 40.0, 23.0);
+    g.pill(
+        b,
+        11.5,
+        if on {
+            ACCENT
+        } else if hover {
+            0x47FFFFFF
+        } else {
+            0x30FFFFFF
+        },
+    );
+    g.circle(
+        if on { b.x + 28.5 } else { b.x + 11.5 },
+        b.y + 11.5,
+        8.5,
+        Paint::Fill,
+        0xFFFFFFFF,
+    );
+    if focus {
+        g.outline(r(b.x - 3.0, b.y - 3.0, 46.0, 29.0), 14.5, 1.5, INK);
+    }
+}
+
+/// Tarjetas de la pestaña Experimental. Mantiene el mismo lenguaje que el resto de Configuración.
+fn experimental_tab(
+    g: &Gfx,
+    s: &Settings,
+    hover: Option<Act>,
+    focus: Option<Act>,
+    hits: &mut Vec<(R, Act)>,
+) {
+    let (ink, soft, green, amber) = (0xFFF5F4F7u32, 0xFFC3BFCBu32, 0xFF4CE0A5u32, 0xFFFFD166u32);
+    let cards = [
+        r(26.0, 146.0, 407.0, 185.0),
+        r(26.0, 354.0, 407.0, 166.0),
+        r(447.0, 146.0, 407.0, 185.0),
+        r(447.0, 354.0, 407.0, 166.0),
+    ];
+    for c in cards {
+        g.pill(c, 20.0, 0x0FFFFFFF);
+    }
+    let on = s.experimental;
+
+    // Tarjeta A: interruptor principal.
+    let a = cards[0];
+    let (ax, ay) = (a.x + 20.0, a.y);
+    g.text(
+        "Calidad experimental",
+        r(ax, ay + 14.0, 240.0, 24.0),
+        14.0,
+        true,
+        Align::Left,
+        ink,
+    );
+    let badge = "EXPERIMENTAL";
+    let bw = g.text_width(badge, 9.5, true) + 16.0;
+    let br = r(a.x + a.w - 20.0 - bw, ay + 16.0, bw, 20.0);
+    g.pill(br, 10.0, 0x1CFFD166);
+    g.outline(br, 10.0, 1.0, 0x4DFFD166);
+    g.text(badge, br, 9.5, true, Align::Center, amber);
+    text_block(
+        g,
+        "Activa el nuevo motor de mejoras y sustituye el panel y el menú de Mejoras. El modo clásico queda intacto.",
+        ax,
+        ay + 46.0,
+        a.w - 40.0,
+        soft,
+    );
+    let row = r(ax, ay + 118.0, a.w - 40.0, 36.0);
+    g.text(
+        "Activar mejoras de calidad experimentales",
+        r(row.x, row.y, row.w - 50.0, row.h),
+        13.0,
+        true,
+        Align::Left,
+        ink,
+    );
+    exp_switch(
+        g,
+        row,
+        on,
+        hover == Some(Act::Experimental),
+        focus == Some(Act::Experimental),
+    );
+    hits.push((row, Act::Experimental));
+
+    // Tarjeta B: qué cambia.
+    let b = cards[1];
+    let (bx, by) = (b.x + 20.0, b.y);
+    g.text(
+        if on {
+            "Qué se aplica ahora"
+        } else {
+            "Qué cambia"
+        },
+        r(bx, by + 14.0, b.w - 40.0, 24.0),
+        14.0,
+        true,
+        Align::Left,
+        ink,
+    );
+    let bullets = if on {
+        [
+            "Panel y menú de Calidad experimental activos.",
+            "Ajustes experimentales guardados por separado.",
+            "Mejoras clásicas conservadas tal cual.",
+        ]
+    } else {
+        [
+            "El panel Mejoras se sustituye por Calidad experimental.",
+            "El menú Mejoras pasa a ofrecer perfiles y ajustes nuevos.",
+            "Tus cinco mejoras clásicas se conservan tal cual.",
+        ]
+    };
+    for (i, text) in bullets.iter().enumerate() {
+        let y = by + 48.0 + i as f32 * 25.0;
+        g.glyph('\u{E73E}', r(bx, y, 12.0, 18.0), 11.0, green);
+        g.text(
+            text,
+            r(bx + 19.0, y, b.w - 59.0, 18.0),
+            12.5,
+            false,
+            Align::Left,
+            soft,
+        );
+    }
+
+    // Tarjeta C: modo clásico o rendimiento.
+    let c = cards[2];
+    let (cx, cy) = (c.x + 20.0, c.y);
+    if on {
+        g.text(
+            "Rendimiento",
+            r(cx, cy + 14.0, c.w - 40.0, 24.0),
+            14.0,
+            true,
+            Align::Left,
+            ink,
+        );
+        let row = r(cx, cy + 46.0, c.w - 40.0, 36.0);
+        g.text(
+            "Protección de rendimiento",
+            r(row.x, row.y, row.w - 50.0, row.h),
+            13.0,
+            false,
+            Align::Left,
+            ink,
+        );
+        exp_switch(
+            g,
+            row,
+            s.exp_perf_guard,
+            hover == Some(Act::ExpGuard),
+            focus == Some(Act::ExpGuard),
+        );
+        hits.push((row, Act::ExpGuard));
+        text_block(
+            g,
+            "Si se pierden fotogramas, se reduce temporalmente la mejora más costosa y se avisa en pantalla.",
+            cx,
+            cy + 92.0,
+            c.w - 40.0,
+            soft,
+        );
+    } else {
+        g.text(
+            "Modo clásico",
+            r(cx, cy + 14.0, c.w - 40.0, 24.0),
+            14.0,
+            true,
+            Align::Left,
+            ink,
+        );
+        text_block(
+            g,
+            "La aplicación sigue exactamente como hasta ahora: mismos interruptores, mismo shader, mismo audio y mismo HDR.",
+            cx,
+            cy + 46.0,
+            c.w - 40.0,
+            soft,
+        );
+        let st = "Activo: mejoras clásicas";
+        let sw = g.text_width(st, 11.5, true) + 40.0;
+        let sr = r(cx, cy + 128.0, sw, 28.0);
+        g.pill(sr, 14.0, 0x174CE0A5);
+        g.outline(sr, 14.0, 1.0, 0x334CE0A5);
+        g.circle(sr.x + 15.0, sr.y + 14.0, 3.0, Paint::Fill, green);
+        g.text(
+            st,
+            r(sr.x + 24.0, sr.y, sw - 30.0, 28.0),
+            11.5,
+            true,
+            Align::Left,
+            green,
+        );
+    }
+
+    // Tarjeta D: transición.
+    let d = cards[3];
+    let (dx, dy) = (d.x + 20.0, d.y);
+    g.text(
+        if on { "Transición" } else { "Al encenderlo" },
+        r(dx, dy + 14.0, d.w - 40.0, 24.0),
+        14.0,
+        true,
+        Align::Left,
+        ink,
+    );
+    let first = if on {
+        "Al activarlo por primera vez, tus mejoras clásicas activas se trasladan a los ajustes nuevos."
+    } else {
+        "Los ajustes nuevos se guardan por separado. Al apagar el interruptor vuelves a tus mejoras clásicas tal como estén."
+    };
+    let second = if on {
+        "Al apagarlo, vuelves exactamente a tus mejoras de siempre."
+    } else {
+        "La primera vez, tus mejoras activas se trasladan a sus equivalentes nuevos."
+    };
+    let y = text_block(g, first, dx, dy + 46.0, d.w - 40.0, soft) + 8.0;
+    text_block(g, second, dx, y, d.w - 40.0, soft);
 }
 
 pub(crate) fn draw_config(
@@ -188,7 +449,7 @@ pub(crate) fn draw_config(
         Align::Left,
         INK,
     );
-    let tw = (w - 52.0 - 40.0) / 5.0;
+    let tw = (w - 52.0 - 50.0) / TABS.len() as f32;
     for (i, (name, icon)) in TABS.into_iter().enumerate() {
         let (b, act) = (
             r(26.0 + (tw + 10.0) * i as f32, 62.0, tw, 66.0),
@@ -218,7 +479,17 @@ pub(crate) fn draw_config(
         hits.push((b, act));
     }
     let cw = (w - 52.0 - 14.0) / 2.0;
-    for (c, rows) in page(tab).into_iter().enumerate() {
+    if tab == 5 {
+        experimental_tab(g, s, hover, focus, &mut hits);
+    }
+    for (c, rows) in if tab == 5 {
+        [vec![], vec![]]
+    } else {
+        page(tab, s.experimental)
+    }
+    .into_iter()
+    .enumerate()
+    {
         let (cx, mut y) = (26.0 + (cw + 14.0) * c as f32, 146.0);
         let (x, iw) = (cx + 20.0, cw - 40.0);
         // Cada título empieza una tarjeta.
@@ -457,7 +728,7 @@ impl App {
     }
 
     pub fn open_config(&mut self) {
-        if self.config.is_some() {
+        if self.config.is_some() || self.calidad.is_some() {
             return;
         }
         let (r, k, work) = (
@@ -478,7 +749,7 @@ impl App {
                 .max(work.left)
         };
         let Ok(h) = create(
-            WS_EX_NOREDIRECTIONBITMAP,
+            WS_EX_NOREDIRECTIONBITMAP | test_ex(),
             WS_POPUP,
             CLASS,
             "Configuración de VibePlayer",
@@ -520,6 +791,13 @@ impl App {
         let (h, old) = (c.w.h, c.old);
         drop(c.w);
         if accept {
+            if self.player.settings.experimental && !self.player.settings.exp_migrated {
+                self.player.settings.migrate_legacy_exp();
+                self.player.exp_perf_level = 0;
+                self.perf_last = None;
+                self.perf_good = 0;
+            }
+            self.player.apply();
             self.player.settings.save()
         } else {
             self.edit(|s| {
@@ -542,14 +820,15 @@ impl App {
 
     pub(crate) fn delay(&mut self, c: usize, i: usize, ms: i32) {
         let tab = self.config.as_ref().map_or(0, |c| c.tab);
-        if let Row::Delay(get) = page(tab)[c][i] {
+        if let Row::Delay(get) = page(tab, self.player.settings.experimental)[c][i] {
             self.edit(|s| *get(s) = ms.clamp(-2000, 2000))
         }
     }
 
     pub(crate) fn row(&mut self, col: usize, i: usize) {
         let Some(c) = &self.config else { return };
-        match &page(c.tab)[col][i] {
+        let experimental = self.player.settings.experimental;
+        match &page(c.tab, experimental)[col][i] {
             Row::Check(_, get) => self.edit(|s| {
                 let v = get(s);
                 *v = !*v
@@ -612,7 +891,8 @@ impl App {
             },
             VK_LEFT | VK_RIGHT => {
                 if let Some(Act::Slide(col, i)) = c.focus {
-                    if let Row::Delay(get) = page(c.tab)[col][i] {
+                    if let Row::Delay(get) = page(c.tab, self.player.settings.experimental)[col][i]
+                    {
                         let v = *get(&mut self.player.settings);
                         self.delay(col, i, v + if k == VK_LEFT { -50 } else { 50 })
                     }

@@ -260,7 +260,7 @@ fn text_scroll(g: &Gfx, text: &str, caret: usize, avail: f32) -> f32 {
 impl App {
     /// Abre el diálogo «Abrir URL» (Ctrl+U o menú contextual).
     pub(crate) fn open_url(&mut self) {
-        if self.url.is_some() || self.config.is_some() {
+        if self.url.is_some() || self.config.is_some() || self.calidad.is_some() {
             return;
         }
         self.close_popups(0);
@@ -282,7 +282,7 @@ impl App {
                 .max(work.left)
         };
         let Ok(hwnd) = create(
-            WS_EX_NOREDIRECTIONBITMAP,
+            WS_EX_NOREDIRECTIONBITMAP | test_ex(),
             WS_POPUP,
             CLASS,
             "Abrir URL",

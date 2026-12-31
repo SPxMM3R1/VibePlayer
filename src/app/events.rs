@@ -79,11 +79,12 @@ fn keep_ratio(a: &mut RECT, edge: u32, k: f32, work: RECT) {
 pub(super) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let me = id(h);
     let def = || DefWindowProcW(h, msg, wp, lp);
-    let (main, over, config, url) = (
+    let (main, over, config, url, calidad) = (
         MAIN.get() == me,
         OVERLAY.get() == me,
         CONFIG.get() == me,
         URL.get() == me,
+        CALIDAD.get() == me,
     );
     match msg {
         WM_NCCALCSIZE if wp.0 != 0 => {
@@ -125,7 +126,7 @@ pub(super) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: 
             {
                 return LRESULT(HTTRANSPARENT as _);
             }
-            return LRESULT(if (config || url) && y < 56.0 && x < ww - 64.0 {
+            return LRESULT(if (config || url || calidad) && y < 56.0 && x < ww - 64.0 {
                 HTCAPTION
             } else {
                 HTCLIENT
@@ -184,7 +185,7 @@ pub(super) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: 
         }
         // Con vídeo el teclado se queda en la ventana principal; sin él, la barra es la única ventana activable.
         WM_MOUSEACTIVATE
-            if !(main || config || url)
+            if !(main || config || url || calidad)
                 && !(over && !IsWindowVisible(hwnd(MAIN.get())).as_bool()) =>
         {
             return LRESULT(MA_NOACTIVATE as _)
@@ -227,6 +228,10 @@ pub(super) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: 
                 x,
                 y,
             ));
+            return LRESULT(0);
+        }
+        WM_CAPTURECHANGED if calidad => {
+            send(Ev::Mouse(me, Mouse::Up, 0, 0));
             return LRESULT(0);
         }
         WM_NCMOUSEMOVE | WM_MOUSELEAVE => {
@@ -348,6 +353,9 @@ impl App {
                 self.quit()
             }
             Ev::Mpv(m) => {
+                if let Some(q) = &mut self.calidad {
+                    q.w.dirty = true;
+                }
                 if self.player.on(m) {
                     if self.panel || self.osd.is_some() {
                         self.over.dirty = true
@@ -355,6 +363,12 @@ impl App {
                     self.sync()
                 }
                 if std::mem::take(&mut self.player.opened) {
+                    if self.player.exp_perf_level != 0 {
+                        self.player.exp_perf_level = 0;
+                        self.player.apply();
+                    }
+                    self.perf_last = None;
+                    self.perf_good = 0;
                     self.show_panel();
                     if self.player.settings.play_fullscreen && !FULL.get() {
                         self.fullscreen()
@@ -390,7 +404,7 @@ impl App {
                 }
             }
             Ev::Drop(h, f) => {
-                if self.config.is_none() && self.url.is_none() {
+                if self.config.is_none() && self.url.is_none() && self.calidad.is_none() {
                     if self.list.as_ref().is_some_and(|l| id(l.w.h) == h) {
                         self.player.add(f)
                     } else {
@@ -410,7 +424,10 @@ impl App {
                     self.sync()
                 }
             }
-            Ev::Inactive => self.close_popups(0),
+            Ev::Inactive => {
+                self.close_popups(0);
+                self.cal_compare(false);
+            }
             // Se guarda al soltar el borde, sin esperar al cierre. Con la configuración abierta aún hay cambios sin aceptar.
             Ev::Sized => {
                 self.keep_size();
@@ -422,6 +439,9 @@ impl App {
                 // Al abrir varios archivos a la vez, Windows inicia un programa por cada uno: el primero se reproduce y el resto va a la lista.
                 if !files.is_empty() && self.url.is_some() {
                     self.close_url();
+                }
+                if !files.is_empty() && self.calidad.is_some() {
+                    self.close_calidad();
                 }
                 let burst =
                     self.launched.elapsed().as_millis() < 1000 && self.player.index.is_some();
@@ -459,6 +479,8 @@ impl App {
             Ev::Close(h) => {
                 if self.url.as_ref().is_some_and(|u| id(u.w.h) == h) {
                     self.close_url()
+                } else if self.calidad.as_ref().is_some_and(|q| id(q.w.h) == h) {
+                    self.close_calidad()
                 } else if self.config.as_ref().is_some_and(|c| id(c.w.h) == h) {
                     self.close_config(false)
                 } else if self.list.as_ref().is_some_and(|l| id(l.w.h) == h) {
@@ -486,7 +508,7 @@ impl App {
                     let max = (Popup::total(&p.items) - p.w.size().1).max(0.0);
                     p.scroll = (p.scroll - d * 60.0).clamp(0.0, max);
                     p.w.dirty = true;
-                } else if self.config.is_some() || self.url.is_some() {
+                } else if self.config.is_some() || self.url.is_some() || self.calidad.is_some() {
                 } else if let Some(l) = self.list.as_mut().filter(|l| under(l.w.h)) {
                     let max = (self.player.items.len() as f32 * LIST_ROW
                         - (l.w.size().1 - LIST_HEAD - 10.0))
@@ -513,6 +535,14 @@ impl App {
 
     pub fn shortcut(&mut self, from: isize, k: u16, ctrl: bool) {
         let vk = VIRTUAL_KEY(k);
+        if self.calidad.is_some() {
+            if self.calidad.as_ref().is_some_and(|q| id(q.w.h) == from)
+                && matches!(vk, VK_ESCAPE | VK_RETURN)
+            {
+                self.close_calidad();
+            }
+            return;
+        }
         if self.url.is_some() {
             if self.url.as_ref().is_some_and(|u| id(u.w.h) == from) {
                 self.url_key(vk, ctrl);
@@ -572,6 +602,17 @@ impl App {
     }
 
     pub fn mouse(&mut self, h: isize, m: Mouse, px: i32, py: i32) {
+        if let Some(q) = self.calidad.as_ref() {
+            if id(q.w.h) == h {
+                return self.calidad_mouse(m, px, py);
+            }
+            if m != Mouse::Move {
+                unsafe {
+                    let _ = SetForegroundWindow(q.w.h);
+                }
+            }
+            return;
+        }
         if let Some(u) = self.url.as_ref() {
             if id(u.w.h) == h {
                 return self.url_mouse(m, px, py);
@@ -827,6 +868,25 @@ impl App {
                 ..item(t, "", true, Cmd::Do(Act::Boost(i)))
             })
             .collect();
+        let exp_items = {
+            let current = p.settings.exp_profile();
+            let mut v = vec![
+                item("Abrir calidad…", "", true, Cmd::Do(Act::Boosts)),
+                line(),
+            ];
+            for (i, name) in settings::EXP_PROFILES.iter().enumerate() {
+                v.push(Item {
+                    checked: current == Some(i),
+                    ..item(name, "", true, Cmd::Do(Act::CalidadProfile(i)))
+                });
+            }
+            v
+        };
+        let quality_item = if p.settings.experimental {
+            group("Calidad experimental", exp_items)
+        } else {
+            group("Mejoras", boosts)
+        };
         let items = vec![
             item("Abrir…", "Ctrl+O", true, Cmd::Open),
             item("Abrir URL…", "Ctrl+U", true, Cmd::Url),
@@ -861,7 +921,7 @@ impl App {
             group("Pista de audio", of("audio")),
             group("Subtítulos", subs),
             group("Pista de vídeo", of("video")),
-            group("Mejoras", boosts),
+            quality_item,
             line(),
             item("Información", "I", on, Cmd::Info),
             Item {

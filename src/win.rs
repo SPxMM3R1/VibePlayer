@@ -22,6 +22,21 @@ pub fn base() -> PathBuf {
         .and_then(|p| p.parent().map(Into::into))
         .unwrap_or_default()
 }
+
+/// Frecuencia vertical actual del monitor, en Hz. Devuelve 0 si Windows no la informa.
+pub fn display_hz() -> f64 {
+    let mut dm = DEVMODEW {
+        dmSize: size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    let ok =
+        unsafe { EnumDisplaySettingsW(PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut dm).as_bool() };
+    if ok && dm.dmDisplayFrequency > 1 {
+        dm.dmDisplayFrequency as f64
+    } else {
+        0.0
+    }
+}
 unsafe fn take(p: PWSTR) -> String {
     let s = p.to_string().unwrap_or_default();
     CoTaskMemFree(Some(p.0 as _));
