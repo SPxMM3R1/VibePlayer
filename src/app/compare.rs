@@ -79,7 +79,10 @@ fn plan_from(
     let video = r(vx as f32 / k, vy as f32 / k, vw as f32 / k, vh as f32 / k);
     let divider = (vx + raw_w) as f32 / k;
     let crop = format!("{}x{}+0+0", (src_w / 2).max(1), src_h);
-    let aspect = format!("{:.8}", raw_w as f64 / vh as f64);
+    // mpv aplica el aspecto al fotograma completo antes de recortar: al recortar la mitad
+    // izquierda, el resultado mide la mitad de ancho. Por eso el motor original recibe el
+    // aspecto del vídeo entero (no el de su ventana), y así llena justo el rectángulo raw.
+    let aspect = format!("{:.8}", vw as f64 / vh as f64);
     Ok(SplitPlan {
         video,
         divider,
@@ -188,7 +191,7 @@ fn start_raw(hwnd: HWND, main: &Mpv, plan: &SplitPlan, path: &str, start: f64) -
 }
 
 impl App {
-    /// Punto de entrada de «Mantén pulsado para comparar».
+    /// Activa o desactiva el interruptor de comparación dividida.
     pub(crate) fn cal_compare(&mut self, on: bool) {
         if on {
             if self.calidad.is_none() || self.player.exp_compare {
@@ -317,6 +320,8 @@ impl App {
             q.w.hover = None;
             q.w.dirty = true;
         }
+        self.over.pressed = None;
+        self.over.hover = None;
         self.over.dirty = true;
         if show_dialog {
             self.redraw();
@@ -362,27 +367,11 @@ impl App {
         self.compare_error(msg);
     }
 
-    /// Vigila la carga del motor auxiliar, la sincronía y la suelta del botón.
+    /// Vigila la carga del motor auxiliar y mantiene la sincronía con el principal.
     pub(crate) fn compare_tick(&mut self) {
         if !self.player.exp_compare || self.compare.is_none() {
             self.stop(T_COMPARE);
             return;
-        }
-        let elapsed = self
-            .compare
-            .as_ref()
-            .map_or(Duration::ZERO, |c| c.started.elapsed());
-        if !testing() && elapsed > Duration::from_millis(130) {
-            let key = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
-                VK_RBUTTON
-            } else {
-                VK_LBUTTON
-            };
-            let down = unsafe { GetAsyncKeyState(key.0 as i32) } < 0;
-            if !down {
-                self.cal_compare(false);
-                return;
-            }
         }
         if !self.player.loaded || self.player.current().is_none() {
             self.fail_split_compare("La reproducción se detuvo.");
@@ -516,7 +505,7 @@ mod tests {
         );
         assert_eq!(p.divider, 550.0);
         assert_eq!(p.crop, "640x720+0+0");
-        assert!((p.aspect.parse::<f64>().unwrap() - 550.0 / 619.0).abs() < 1e-6);
+        assert!((p.aspect.parse::<f64>().unwrap() - 1100.0 / 619.0).abs() < 1e-6);
     }
 
     #[test]
@@ -529,10 +518,22 @@ mod tests {
         );
         assert_eq!(p.divider, 549.0);
         assert_eq!(p.crop, "320x480+0+0");
+        assert!((p.aspect.parse::<f64>().unwrap() - 825.0 / 619.0).abs() < 1e-6);
 
         let p = plan_from(1280, 720, 16.0 / 9.0, (1375, 774), 1.25).unwrap();
         assert_eq!(p.video, r(0.0, 0.0, 1100.0, 618.4));
         assert!((p.divider - 549.6).abs() < 1e-4);
+    }
+
+    #[test]
+    fn plan_gives_raw_the_aspect_of_the_whole_video() {
+        // Captura de referencia: ventana 1697x969 con vídeo a 1.75. El motor original recibe
+        // el aspecto completo y, tras recortar su mitad izquierda, llena los 848 px de su ventana.
+        let p = plan_from(1920, 1080, 1.75, (1696, 968), 1.0).unwrap();
+        let aspect: f64 = p.aspect.parse().unwrap();
+        let raw_aspect = (p.raw.right - p.raw.left) as f64 / (p.raw.bottom - p.raw.top) as f64;
+        assert!((aspect - 1.75).abs() < 1e-6);
+        assert!((aspect / 2.0 - raw_aspect).abs() < 1e-6);
     }
 
     #[test]

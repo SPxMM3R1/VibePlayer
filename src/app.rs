@@ -1182,6 +1182,7 @@ impl App {
             Act::Experimental => self.edit(|s| s.experimental = !s.experimental),
             Act::ExpGuard => self.edit(|s| s.exp_perf_guard = !s.exp_perf_guard),
             Act::CalidadClose => self.close_calidad(),
+            Act::CalidadCompare => self.cal_compare(!self.player.exp_compare),
             Act::CalidadProfile(i) => self.cal_set_profile(i),
             Act::CalidadSet(f, v) => self.cal_set_field(f, v),
             Act::Update => self.update_click(),
@@ -1256,8 +1257,7 @@ impl App {
             | Act::UrlPlay
             | Act::UrlCancel
             | Act::UrlClose
-            | Act::UrlRecent(..)
-            | Act::CalidadCompare => {}
+            | Act::UrlRecent(..) => {}
         }
         self.over.dirty = true;
         self.sync();

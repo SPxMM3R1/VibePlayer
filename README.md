@@ -34,7 +34,7 @@ Al activarlo, el panel de Mejoras y el submenú Mejoras pasan a ser **Calidad ex
 - Perfiles **Natural, Cine, Deporte, Anime, Noche** y **Personalizado**.
 - **Escalado** (auto o FSR 1.0, solo cuando el video se amplía), **Detalle** con CAS en tres niveles, **Luz** (suave o noche), **Movimiento** (automático solo si los fps no encajan con el monitor, suave o intenso), **HDR** automático con niveles, **Deband** y **Grano**.
 - **Audio** con perfiles Igualar volumen, Voces y Noche, siempre con limitador de picos; el audio directo (bitstream) no se procesa y se indica.
-- **Mantén pulsado para comparar**: la ventana de calidad se oculta y el vídeo se divide en dos mitades, con el original a la izquierda y el resultado mejorado a la derecha. Al soltar vuelve el diálogo; las mejoras nunca se apagan.
+- **Comparar en mitades (interruptor)**: un clic en *Activar comparación en mitades* oculta la ventana de calidad y divide el vídeo en dos mitades, con el original a la izquierda y el resultado mejorado a la derecha. La comparación sigue activa al soltar el botón; para quitarla, vuelve a pulsar el interruptor *Mitad y mitad* de arriba (o pulsa Esc) y reaparece el diálogo. Las mejoras nunca se apagan.
 - **Protección de rendimiento**: si aparecen fotogramas perdidos, reduce temporalmente la mejora más costosa y avisa.
 
 Los ajustes experimentales se guardan aparte de los clásicos. Al apagar el interruptor vuelven exactamente los ajustes clásicos; al encenderlo por primera vez, las mejoras clásicas activas se trasladan a sus equivalentes nuevos. En modo experimental, el HDR se controla desde el panel de calidad en lugar de la casilla de Configuración → Vídeo.

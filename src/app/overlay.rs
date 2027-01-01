@@ -196,7 +196,9 @@ impl App {
     ) -> Vec<(R, Act)> {
         let (p, a) = (&self.player, self.areas(w, h));
         let mut hits = vec![];
-        self.draw_split_overlay(g, w, h);
+        if let Some(hit) = self.draw_split_overlay(g, w, h, hover) {
+            hits.push(hit);
+        }
         if p.settings.experimental && !p.exp_compare {
             self.draw_perf_toast(g, w);
         }
@@ -630,59 +632,87 @@ impl App {
     }
 
     /// Vista de comparación dividida: original a la izquierda y mejoras a la derecha.
-    fn draw_split_overlay(&self, g: &Gfx, w: f32, _h: f32) {
+    /// Devuelve el interruptor superior, que vuelve a pulsarse para desactivar la comparación.
+    fn draw_split_overlay(&self, g: &Gfx, w: f32, _h: f32, hover: Option<Act>) -> Option<(R, Act)> {
         let p = &self.player;
         if !p.exp_compare || !p.settings.experimental {
-            return;
+            return None;
         }
         let ready = self.compare.as_ref().filter(|c| c.ready);
-        let (hint, tint, bg, border) = if ready.is_some() {
-            ("Suelta para volver", ROSE, 0x33F5386A, 0x66FF7A9C)
+        let hot = hover == Some(Act::CalidadCompare);
+        let (hint, sub, tint, border) = if ready.is_some() {
+            (
+                "Mitad y mitad",
+                "Pulsa para quitar",
+                ROSE,
+                if hot { 0xCCFF9AB4 } else { 0x66FF7A9C },
+            )
         } else {
-            ("Preparando comparación…", 0xFFD3CF, 0x1FFFFFFF, LINE)
+            (
+                "Preparando comparación…",
+                "Pulsa para cancelar",
+                0xFFD3CF,
+                if hot { 0x99FFFFFF } else { LINE },
+            )
         };
-        let tw = (g.text_width(hint, 12.5, true) + 66.0).min(w - 40.0);
-        let b = r(((w - tw) / 2.0).max(20.0), 18.0, tw, 40.0);
-        g.pill(b, 20.0, 0xF21D1B24);
-        g.outline(b, 20.0, 1.0, border);
-        g.circle(b.x + 20.0, b.y + 20.0, 12.0, Paint::Fill, bg);
-        g.glyph('\u{E7B3}', r(b.x + 12.0, b.y, 16.0, 40.0), 13.0, tint);
+        let block = g
+            .text_width(hint, 12.5, true)
+            .max(g.text_width(sub, 10.5, false));
+        let tw = (92.0 + block).min(w - 40.0);
+        let b = r(((w - tw) / 2.0).max(20.0), 18.0, tw, 44.0);
+        if let Some(c) = ready {
+            let v = c.plan.video;
+            g.pill(r(c.plan.divider - 2.0, v.y, 4.0, v.h), 2.0, 0x52000000);
+            g.pill(r(c.plan.divider - 1.0, v.y, 2.0, v.h), 1.0, 0xF2FFFFFF);
+            if v.w >= 540.0 {
+                let y = v.y + 16.0;
+                let lp = "ORIGINAL";
+                let lw = g.text_width(lp, 10.5, true) + 24.0;
+                let lb = r(v.x + 16.0, y, lw, 26.0);
+                g.pill(lb, 13.0, 0xD91D1B24);
+                g.outline(lb, 13.0, 1.0, 0x33FFFFFF);
+                g.text(lp, lb, 10.5, true, Align::Center, INK);
+                let rp = "CON MEJORAS";
+                let rw = g.text_width(rp, 10.5, true) + 34.0;
+                let rb = r(v.x + v.w - 16.0 - rw, y, rw, 26.0);
+                g.pill(rb, 13.0, 0xE61D1B24);
+                g.outline(rb, 13.0, 1.0, 0x66FF7A9C);
+                g.circle(rb.x + 13.0, rb.y + 13.0, 3.0, Paint::Fill, ROSE);
+                g.text(
+                    rp,
+                    r(rb.x + 21.0, rb.y, rw - 24.0, 26.0),
+                    10.5,
+                    true,
+                    Align::Left,
+                    0xFFFFE7ED,
+                );
+            }
+        }
+        // El interruptor se dibuja encima de la línea divisoria para que esta no lo cruce.
+        g.pill(b, 22.0, if hot { 0xF23A1E2B } else { 0xF01D1B24 });
+        g.outline(b, 22.0, if hot { 1.5 } else { 1.0 }, border);
+        g.circle(b.x + 20.0, b.y + 22.0, 12.0, Paint::Fill, 0x33F5386A);
+        g.glyph('\u{E7B3}', r(b.x + 12.0, b.y + 2.0, 16.0, 40.0), 13.0, tint);
         g.text(
             hint,
-            r(b.x + 38.0, b.y, tw - 46.0, 40.0),
+            r(b.x + 38.0, b.y + 5.0, block + 2.0, 20.0),
             12.5,
             true,
             Align::Left,
             INK,
         );
-        let Some(c) = ready else { return };
-        let v = c.plan.video;
-        g.pill(r(c.plan.divider - 2.0, v.y, 4.0, v.h), 2.0, 0x52000000);
-        g.pill(r(c.plan.divider - 1.0, v.y, 2.0, v.h), 1.0, 0xF2FFFFFF);
-        if v.w < 540.0 {
-            return;
-        }
-        let y = v.y + 16.0;
-        let lp = "ORIGINAL";
-        let lw = g.text_width(lp, 10.5, true) + 24.0;
-        let lb = r(v.x + 16.0, y, lw, 26.0);
-        g.pill(lb, 13.0, 0xD91D1B24);
-        g.outline(lb, 13.0, 1.0, 0x33FFFFFF);
-        g.text(lp, lb, 10.5, true, Align::Center, INK);
-        let rp = "CON MEJORAS";
-        let rw = g.text_width(rp, 10.5, true) + 34.0;
-        let rb = r(v.x + v.w - 16.0 - rw, y, rw, 26.0);
-        g.pill(rb, 13.0, 0xE61D1B24);
-        g.outline(rb, 13.0, 1.0, 0x66FF7A9C);
-        g.circle(rb.x + 13.0, rb.y + 13.0, 3.0, Paint::Fill, ROSE);
         g.text(
-            rp,
-            r(rb.x + 21.0, rb.y, rw - 24.0, 26.0),
+            sub,
+            r(b.x + 38.0, b.y + 22.0, block + 2.0, 17.0),
             10.5,
-            true,
+            false,
             Align::Left,
-            0xFFFFE7ED,
+            if hot { 0xFFFFD6E0 } else { SOFT },
         );
+        let sx = b.x + tw - 14.0 - 30.0;
+        g.pill(r(sx, b.y + 13.0, 30.0, 18.0), 9.0, ACCENT);
+        g.circle(sx + 21.0, b.y + 22.0, 6.5, Paint::Fill, 0xFFFFFFFF);
+        Some((b, Act::CalidadCompare))
     }
 
     pub(crate) fn draw_list(

@@ -621,11 +621,45 @@ impl App {
 
     pub fn mouse(&mut self, h: isize, m: Mouse, px: i32, py: i32) {
         if self.player.exp_compare && self.compare.is_some() {
-            if m != Mouse::Move {
-                if let Some(q) = &mut self.calidad {
-                    q.w.pressed = None;
+            // La comparación es un interruptor: solo responde su botón del overlay. Cualquier
+            // otro clic no la cierra; hay que volver a pulsar el interruptor (o pulsar Esc).
+            if id(self.over.h) != h {
+                return;
+            }
+            let (x, y) = (px as f32 / self.over.scale, py as f32 / self.over.scale);
+            self.over.mouse = (x, y);
+            let hit = self.over.at(x, y);
+            match m {
+                Mouse::Move => {
+                    let at = hit.map(|h| h.1);
+                    if self.over.hover != at {
+                        self.over.hover = at;
+                        self.over.dirty = true;
+                    }
+                    CURSOR.set(Some(IDC_ARROW));
                 }
-                self.cal_compare(false);
+                Mouse::Down | Mouse::Double => {
+                    if hit.map(|h| h.1) == Some(Act::CalidadCompare) {
+                        self.over.pressed = Some(Act::CalidadCompare);
+                        self.over.dirty = true;
+                        unsafe {
+                            SetCapture(self.over.h);
+                        }
+                    }
+                }
+                Mouse::Up => {
+                    let pressed = self.over.pressed.take();
+                    self.over.dirty = true;
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                    if pressed == Some(Act::CalidadCompare)
+                        && hit.map(|h| h.1) == Some(Act::CalidadCompare)
+                    {
+                        self.act(Act::CalidadCompare);
+                    }
+                }
+                Mouse::Right => {}
             }
             return;
         }

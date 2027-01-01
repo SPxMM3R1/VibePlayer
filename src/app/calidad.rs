@@ -172,16 +172,7 @@ impl App {
         };
         match m {
             Mouse::Down | Mouse::Double => {
-                if hit == Some(Act::CalidadCompare) {
-                    if let Some(q) = self.calidad.as_mut() {
-                        q.w.pressed = Some(Act::CalidadCompare);
-                        q.w.dirty = true;
-                        unsafe {
-                            SetCapture(q.w.h);
-                        }
-                    }
-                    self.cal_compare(true);
-                } else if let Some(a) = hit {
+                if let Some(a) = hit {
                     if let Some(q) = self.calidad.as_mut() {
                         q.w.pressed = Some(a);
                         q.w.dirty = true;
@@ -200,9 +191,7 @@ impl App {
                 unsafe {
                     let _ = ReleaseCapture();
                 }
-                if pressed == Some(Act::CalidadCompare) || self.player.exp_compare {
-                    self.cal_compare(false);
-                } else if let Some(a) = pressed {
+                if let Some(a) = pressed {
                     if Some(a) == hit {
                         self.act(a);
                     }
@@ -220,7 +209,6 @@ const DIM: u32 = 0xFF8B8798;
 const GREEN: u32 = 0xFF4CE0A5;
 const AMBER: u32 = 0xFFFFD166;
 const ACCENT: u32 = 0xFFF5386A;
-const ROSE: u32 = 0xFFFF7A9C;
 
 fn lines(g: &Gfx, text: &str, size: f32, width: f32) -> Vec<String> {
     let mut out = Vec::new();
@@ -739,13 +727,13 @@ pub(crate) fn draw_calidad(
     // Pie
     let foot_y = h - 22.0 - 42.0;
     g.pill(r(32.0, foot_y - 14.0, w - 64.0, 1.0), 0.5, 0x17FFFFFF);
-    let (clabel, cc) = if view.compare {
-        ("Suelta para volver", 0xFFE7A8B8)
+    let clabel = if view.compare {
+        "Desactivar comparación"
     } else {
-        ("Mantén pulsado para comparar en mitades", INK)
+        "Activar comparación en mitades"
     };
     let ctw = g.text_width(clabel, 12.5, true);
-    let compare = r(32.0, foot_y, 18.0 * 2.0 + 15.0 + 9.0 + ctw, 42.0);
+    let compare = r(32.0, foot_y, 17.0 + 18.0 + 8.0 + ctw + 18.0, 42.0);
     let pressed = view.compare;
     g.pill(
         compare,
@@ -759,19 +747,24 @@ pub(crate) fn draw_calidad(
         },
     );
     g.outline(compare, 21.0, 1.0, if pressed { 0x9CFF7A9C } else { LINE });
-    g.glyph(
-        '\u{E7B3}',
-        r(compare.x + 16.0, compare.y, 16.0, 42.0),
-        15.0,
-        if pressed { ROSE } else { 0xFFC3BFCB },
+    let box_at = r(compare.x + 17.0, compare.y + 12.0, 18.0, 18.0);
+    g.pill(box_at, 5.0, if pressed { ACCENT } else { 0x1FFFFFFF });
+    g.outline(
+        box_at,
+        5.0,
+        1.2,
+        if pressed { 0xFFFFD6E0 } else { 0x80FFFFFF },
     );
+    if pressed {
+        g.glyph('\u{E73E}', box_at, 11.0, 0xFFFFFFFF);
+    }
     g.text(
         clabel,
-        r(compare.x + 40.0, compare.y, ctw + 2.0, 42.0),
+        r(compare.x + 43.0, compare.y, ctw + 2.0, 42.0),
         12.5,
         true,
         Align::Left,
-        cc,
+        if pressed { 0xFFFFE7ED } else { INK },
     );
     hits.push((compare, Act::CalidadCompare));
     let done_label = "Listo";

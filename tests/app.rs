@@ -1554,7 +1554,10 @@ fn main() {
             ((rr.y + rr.h / 2.0) * k) as i32,
         )
     });
-    app::with(|a| a.mouse(at.0, Mouse::Down, at.1, at.2));
+    app::with(|a| {
+        a.mouse(at.0, Mouse::Down, at.1, at.2);
+        a.mouse(at.0, Mouse::Up, at.1, at.2)
+    });
     ok(
         "comparar abre la vista dividida",
         wait(7000, |a| a.compare_ready())
@@ -1586,6 +1589,19 @@ fn main() {
         format!(
             "{raw_rect:?} cliente={client:?} origen=({}, {})",
             origin.x, origin.y
+        ),
+    );
+    let aspect = app::with(|a| {
+        a.compare_property("video-aspect-override")
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0)
+    });
+    ok(
+        "el original llena su mitad con el aspecto del vídeo completo",
+        (aspect - 2.0 * rw as f64 / rh as f64).abs() < 0.01,
+        format!(
+            "aspecto={aspect:.5} ventana_raw={:.5}",
+            rw as f64 / rh as f64
         ),
     );
     let sh = prop("glsl-shaders");
@@ -1638,11 +1654,54 @@ fn main() {
         t1 > t0 + 0.25 && rt > 0.5 && (rt - t1).abs() < 0.6,
         format!("principal={t1:.2} original={rt:.2}"),
     );
-    app::with(|a| a.mouse(at.0, Mouse::Up, at.1, at.2));
+    app::pump(300);
+    ok(
+        "la comparación sigue activa al soltar el botón",
+        is!(|a| a.player.exp_compare && a.compare_ready() && a.compare_hwnd().is_some()),
+        "",
+    );
+    let over = app::with(|a| {
+        let h = a.over.h.0 as isize;
+        let k = unsafe { GetDpiForWindow(a.over.h) } as f32 / 96.0;
+        let hit = |act: Act| {
+            a.over.hits.iter().find(|(_, x)| *x == act).map(|(rr, _)| {
+                (
+                    ((rr.x + rr.w / 2.0) * k) as i32,
+                    ((rr.y + rr.h / 2.0) * k) as i32,
+                )
+            })
+        };
+        let toggle = hit(Act::CalidadCompare);
+        let (cw, ch) = win::client(a.over.h);
+        (h, toggle, (cw / 2, ch - 90))
+    });
+    let (toggle, empty) = (over.1, over.2);
+    ok(
+        "la vista dividida muestra el interruptor superior",
+        toggle.is_some(),
+        "",
+    );
+    let (tx, ty) = toggle.unwrap_or((0, 0));
+    app::with(|a| {
+        a.mouse(over.0, Mouse::Move, empty.0, empty.1);
+        a.mouse(over.0, Mouse::Down, empty.0, empty.1);
+        a.mouse(over.0, Mouse::Up, empty.0, empty.1);
+    });
+    app::pump(120);
+    ok(
+        "un clic fuera del interruptor no cierra la comparación",
+        is!(|a| a.player.exp_compare && a.compare_hwnd().is_some()),
+        "",
+    );
+    app::with(|a| {
+        a.mouse(over.0, Mouse::Move, tx, ty);
+        a.mouse(over.0, Mouse::Down, tx, ty);
+        a.mouse(over.0, Mouse::Up, tx, ty);
+    });
     app::pump(150);
     let sh = prop("glsl-shaders");
     ok(
-        "soltar restaura el diálogo sin apagar las mejoras",
+        "pulsar otra vez el interruptor restaura el diálogo sin apagar las mejoras",
         is!(|a| !a.player.exp_compare
             && a.compare_hwnd().is_none()
             && a.calidad
@@ -1853,11 +1912,14 @@ fn main() {
                 ((rr.y + rr.h / 2.0) * k) as i32,
             )
         });
-        app::with(|a| a.mouse(at.0, Mouse::Down, at.1, at.2));
+        app::with(|a| {
+            a.mouse(at.0, Mouse::Down, at.1, at.2);
+            a.mouse(at.0, Mouse::Up, at.1, at.2)
+        });
         wait(5000, |a| a.compare_ready());
         app::pump(700);
         save(main, "n-exp-comparar");
-        app::with(|a| a.mouse(at.0, Mouse::Up, at.1, at.2));
+        click(true, Act::CalidadCompare);
         app::pump(500);
         key(VK_ESCAPE, false);
         key(VK_APPS, false);
