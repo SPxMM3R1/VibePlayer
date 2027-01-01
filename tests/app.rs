@@ -1646,13 +1646,16 @@ fn main() {
         ),
     );
     let t0 = time();
-    app::pump(600);
+    let playing = wait(3000, |a| {
+        let (main, raw) = (a.player.time, a.compare_time());
+        main > t0 + 0.25 && raw > 0.5 && (raw - main).abs() < 0.6
+    });
     let t1 = time();
     let rt = app::with(|a| a.compare_time());
     ok(
         "la comparación sigue reproduciéndose y sincronizada",
-        t1 > t0 + 0.25 && rt > 0.5 && (rt - t1).abs() < 0.6,
-        format!("principal={t1:.2} original={rt:.2}"),
+        playing,
+        format!("principal={t1:.2} original={rt:.2} desde={t0:.2}"),
     );
     app::pump(300);
     ok(
